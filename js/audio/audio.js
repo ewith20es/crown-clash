@@ -14,7 +14,7 @@ const signatures = new Map(CARDS.map((card, index) => [card.id, index]));
 function loadArchive(repo) {
   return fetch('https://api.github.com/repos/' + repo + '/git/trees/HEAD?recursive=1')
     .then(r => r.json()).then(data => data.tree.filter(f => /\.(ogg|wav|mp3)$/i.test(f.path)).map(f => ({
-      path: f.path, url: 'https://raw.githubusercontent.com/' + repo + '/' + data.sha + '/' + f.path.split('/').map(encodeURIComponent).join('/'),
+      path: f.path, url: 'https://raw.githubusercontent.com/' + repo + '/HEAD/' + f.path.split('/').map(encodeURIComponent).join('/'),
     }))).catch(() => []);
 }
 
@@ -22,10 +22,15 @@ function indexCards(files) {
   const index = new Map();
   for (const file of files) {
     const parts = file.path.split('/');
-    const folder = /^cards$/i.test(parts[0]) ? parts[1] :
-      parts[0].match(/^card_(?:common|rare|epic|legendary|champion)_(.+)$/i)?.[1];
+    const match = parts[0].match(/^card_(common|rare|epic|legendary|champion|evolution|hero)_(.+)$/i);
+    const folder = /^cards$/i.test(parts[0]) ? parts[1] : match?.[2];
     if (!folder) continue;
-    const key = compact(folder);
+    const aliases = { wallbreaker: 'wallbreakers', archer: 'archers', barbarian: 'barbarians',
+      minion: 'minions', goblin: 'goblins', skeleton: 'skeletons', movingcannon: 'cannoncart',
+      dartgob: 'dartgoblin', recruits: 'royalrecruits', snowball: 'giantsnowball' };
+    const base = compact(folder);
+    const variant = match?.[1].toLowerCase();
+    const key = (aliases[base] || base) + (variant === 'evolution' || variant === 'hero' ? variant : '');
     if (!index.has(key)) index.set(key, []);
     index.get(key).push(file);
   }
@@ -45,10 +50,10 @@ const NOTE = (n) => 440 * Math.pow(2, (n - 69) / 12);   // MIDI note → Hz
 
 // Chord progressions (MIDI roots + chord tones) per music mode.
 const MUSIC = {
-  menu: { bpm: 76, chords: [[57, 60, 64], [53, 57, 60], [48, 52, 55], [55, 59, 62]], drive: 0, arp: 0.35 },
-  battle: { bpm: 104, chords: [[50, 53, 57], [46, 50, 53], [53, 57, 60], [48, 52, 55]], drive: 0.6, arp: 0.5 },
-  surge: { bpm: 122, chords: [[50, 53, 57], [48, 52, 55], [46, 50, 53], [57, 60, 64]], drive: 0.9, arp: 0.7 },
-  overtime: { bpm: 138, chords: [[52, 55, 59], [52, 55, 60], [50, 53, 57], [51, 54, 59]], drive: 1.0, arp: 0.8 },
+  menu: { bpm: 136, chords: [[57, 60, 64], [53, 57, 60], [48, 52, 55], [55, 59, 62]], drive: 0.9, arp: 0.7 },
+  battle: { bpm: 144, chords: [[50, 53, 57], [46, 50, 53], [53, 57, 60], [48, 52, 55]], drive: 1, arp: 0.75 },
+  surge: { bpm: 150, chords: [[50, 53, 57], [48, 52, 55], [46, 50, 53], [57, 60, 64]], drive: 0.9, arp: 0.7 },
+  overtime: { bpm: 156, chords: [[52, 55, 59], [52, 55, 60], [50, 53, 57], [51, 54, 59]], drive: 1.0, arp: 0.8 },
 };
 
 export class AudioEngine {
@@ -97,6 +102,8 @@ export class AudioEngine {
       register(name, new URL('../../assets/sfx/' + file + '.ogg', import.meta.url).href);
     }
     this.archive = loadArchive('Henrylq/Clash-Royale-SFX');
+    this.musicBuffers = new Map();
+    this.musicTracks = { menu: this.loadMusicTrack('menu'), battle: this.loadMusicTrack('battle') };
     this.cardIndex = Promise.all([this.archive, loadArchive('Benantana/Clash-Royale-Sound-Effects')])
       .then(([first, second]) => indexCards([...first, ...second]));
     this.preloadCards([...this.wantedCards, 'wall-breakers']);
@@ -121,12 +128,12 @@ export class AudioEngine {
           if (buffer) { this.clips.set(key, buffer); return; }
         }
         const index = await this.cardIndex;
-        const files = index.get(compact(card.id)) || index.get(compact(card.family)) || [];
+        const files = [...new Set([...(index.get(compact(card.id)) || []), ...(index.get(compact(card.family)) || [])])];
         const priorities = run ? [/scream|yell/, /run|charge/, /deploy|spawn/] :
           [/deploy|spawn|summon/, /cast|launch/, /voice|attack/];
-        for (const pattern of priorities) {
-          const file = files.find(f => pattern.test(f.path.split('/').pop().toLowerCase()));
-          if (!file) continue;
+        const candidates = new Set(priorities.flatMap(pattern =>
+          files.filter(f => pattern.test(f.path.split('/').pop().toLowerCase()))));
+        for (const file of candidates) {
           const buffer = await this.loadClip(file.url);
           if (buffer) { this.clips.set(key, buffer); return; }
         }
@@ -379,12 +386,45 @@ export class AudioEngine {
 
   // ───────────────────────── music ─────────────────────────
 
+  async loadMusicTrack(mode) {
+    const files = (await this.archive).filter(file =>
+      /^(Music|Modes\/Retro\/Battle)\//i.test(file.path) &&
+      !/fanfare|jingle|sting|intro|victory|defeat|result|outro/i.test(file.path));
+    const patterns = mode === 'menu'
+      ? [/^Music\/.*main.?menu/i, /^Music\/.*lobby/i, /^Music\/.*menu/i]
+      : [/^Music\/.*(?:battle.*loop|loop.*battle)/i, /^Modes\/Retro\/Battle\/.*(?:music|loop)/i,
+         /^Music\/.*battle/i, /^Music\/.*draft/i];
+    const candidates = new Set(patterns.flatMap(pattern => files.filter(file => pattern.test(file.path))));
+    for (const file of candidates) {
+      const buffer = await this.loadClip(file.url);
+      if (buffer) {
+        this.musicBuffers.set(mode, buffer);
+        return buffer;
+      }
+    }
+    return null;
+  }
+
+  startTrack(buffer) {
+    clearInterval(this.musicTimer);
+    this.musicTimer = 0;
+    const source = this.ctx.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    source.connect(this.musicBus);
+    source.start();
+    this.trackSource = source;
+  }
+
   /** 'menu' | 'battle' | 'surge' | 'overtime' | null (stop). Safe to call before unlock(). */
   music(mode) {
     this.wantMusic = MUSIC[mode] ? mode : null;
     if (!this.ctx) return;
     if (this.wantMusic === this.musicMode) return;
+    // Keep the battle recording in phase across double elixir and overtime.
+    const sameBattle = this.trackSource && this.musicMode !== 'menu' && mode && mode !== 'menu';
     this.musicMode = this.wantMusic;
+    if (sameBattle && this.musicMode) return;
     clearInterval(this.musicTimer);
     this.musicTimer = 0;
     if (this.trackSource) {
@@ -393,28 +433,20 @@ export class AudioEngine {
       this.trackSource = null;
     }
     if (!this.musicMode) return;
-    const trackBuffer = this.archive.then(files => {
-      const music = files.filter(f => /^Music\//i.test(f.path));
-      const entry = this.musicMode === 'menu'
-        ? music.find(f => /menu|lobby/i.test(f.path))
-        : music.find(f => /battle.*loop|loop.*battle/i.test(f.path)) || files.find(f => /^Arenas\//i.test(f.path) && /loop/i.test(f.path));
-      return entry ? this.loadClip(entry.url) : null;
-    });
+    const track = mode === 'menu' ? 'menu' : 'battle';
+    const ready = this.musicBuffers.get(track);
+    if (ready) {
+      this.startTrack(ready);
+      return;
+    }
+    // Keep the opening beat responsive while the archive downloads.
+    this.step = 0;
+    this.nextStepAt = this.ctx.currentTime;
+    this.schedule();
+    this.musicTimer = setInterval(() => this.schedule(), 90);
     const request = ++this.trackRequest;
-    trackBuffer.then(buffer => {
-      if (request !== this.trackRequest || !this.musicMode) return;
-      if (!buffer) {
-        this.step = 0;
-        this.nextStepAt = this.ctx.currentTime + 0.08;
-        this.musicTimer = setInterval(() => this.schedule(), 90);
-        return;
-      }
-      const source = this.ctx.createBufferSource();
-      source.buffer = buffer;
-      source.loop = true;
-      source.connect(this.musicBus);
-      source.start();
-      this.trackSource = source;
+    this.musicTracks[track].then(buffer => {
+      if (buffer && request === this.trackRequest && this.musicMode === mode) this.startTrack(buffer);
     });
   }
 
@@ -423,7 +455,7 @@ export class AudioEngine {
     if (!ctx || ctx.state !== 'running' || !this.musicMode) return;
     const m = MUSIC[this.musicMode];
     const stepDur = 60 / m.bpm / 4;                // sixteenth notes
-    if (this.nextStepAt < ctx.currentTime - 0.5) this.nextStepAt = ctx.currentTime + 0.05;   // resumed from a pause
+    if (this.nextStepAt < ctx.currentTime - 0.08) this.nextStepAt = ctx.currentTime + 0.05;   // resumed from a pause
     while (this.nextStepAt < ctx.currentTime + 0.25) {
       if (this.musicOn) this.playStep(m, this.step, this.nextStepAt - ctx.currentTime, stepDur);
       this.step++;
