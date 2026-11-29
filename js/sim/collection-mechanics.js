@@ -110,7 +110,12 @@ export function beforeAttack(w,e,t,damage){
 export function afterHit(w,def,team,v,sourceType,fromX,fromZ){
   const source=w.entities.find(e=>e.alive&&e.team===team&&e.type===sourceType&&Math.hypot(e.x-fromX,e.z-fromZ)<1.5);
   if(def.curse&&v.kind==='unit'){v.cursedBy=team;v.curseUnit=def.curse;v.curseUntil=w.time+5;}
-  if(!v.alive&&source&&def.healKill){const h=def.healKill;overheal(source,v.maxHp<990?h.small:v.maxHp<1990?h.medium:h.large,h.max);}
+  if(!v.alive&&source&&def.healKill){
+    const h=def.healKill;
+    w._killRewards.push(() => {
+      if(source.alive) overheal(source,v.maxHp<990?h.small:v.maxHp<1990?h.medium:h.large,h.max);
+    });
+  }
   if(v.def.reflect&&source&&distance(source,v)<=v.def.reflect.range){const r=v.def.reflect;w._damage(source,source.kind==='tower'?r.crown:r.dmg,v.team,v.type);w._stun(source,r.stun);}
   if(source&&v.reflectProjectiles&&v.protectUntil>w.time&&def.projectile)w._damage(source,def.dmg,v.team,v.type);
 }

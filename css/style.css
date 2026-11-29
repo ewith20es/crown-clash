@@ -889,7 +889,12 @@
   transition: transform 180ms var(--ease-out), opacity 180ms ease;
 }
 
-.hand-slot.is-selected .hand-slot__lift { transform: translateY(-14%) scale(1.04); }
+.hand-slot.is-selected .hand-slot__lift { transform: translateY(-16%) scale(1.04); transition-timing-function: var(--ease-back); }
+.hand-slot.is-selected:not(.is-dragging) .hand-slot__lift.is-bobbing { animation: hand-bob 220ms ease-in-out; }
+@keyframes hand-bob {
+  0%, 100% { translate: 0 0; }
+  42% { translate: 0 -6%; }
+}
 .hand-slot.is-selected .card {
   box-shadow: 0 3px 0 var(--gold), 0 8px 14px rgba(0, 0, 0, .4);
 }
@@ -963,7 +968,7 @@
 .hand-slot.is-denied { animation: shake 420ms ease both; }
 .hand-slot.is-denied::before { animation: deny-flash 500ms ease both; }
 .hand-slot.is-played::after { animation: played-burst 520ms ease-out both; }
-.hand-slot.is-ready .hand-slot__lift { animation: ready-bump 320ms var(--ease-back) both; }
+.hand-slot.is-ready:not(.is-selected) .hand-slot__lift { animation: ready-bump 320ms var(--ease-back); }
 
 .card.is-entering { animation: card-enter 300ms var(--ease-out) both; }
 .card.is-dealt { animation: card-deal 460ms var(--ease-back) both; animation-delay: calc(var(--d, 0) * 80ms + 280ms); }

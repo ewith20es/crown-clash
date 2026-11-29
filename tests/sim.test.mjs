@@ -4,7 +4,7 @@ import { World } from '../js/sim/world.js';
 import { Rng } from '../js/sim/rng.js';
 import { cardFormation } from '../js/data/formations.js';
 import { ARENA, MATCH, SIM_DT, towerPosition, inRift } from '../js/config.js';
-import { UNITS, CARDS, CARD_BY_ID, DEFAULT_DECK, OPPONENTS, normalizeDeck } from '../js/data/cards.js';
+import { UNITS, CARDS, TOWER_CARDS, CARD_BY_ID, DEFAULT_DECK, OPPONENTS, normalizeDeck } from '../js/data/cards.js';
 
 // ───────────────────────────── helpers ─────────────────────────────
 
@@ -331,14 +331,15 @@ test('Bats form a staggered pentagon and Skeleton Army deploys all fifteen toget
 });
 
 test('either Wall Breaker connects alone from either bridge after three Princess Tower shots', () => {
-  for (const team of [0,1]) for (const lane of [-1,1]) for (const survivor of [0,1]) {
-    const w = new World(), id = 'wall-breakers';
+  const bridgeTiles = [-1, 1].flatMap(lane => [-1, 0, 1].map(offset => lane * ARENA.BRIDGE_X + offset));
+  for (const team of [0,1]) for (const x of bridgeTiles) for (const survivor of [0,1]) {
+    const w = new World({ towerTroops: ['tower-princess', 'tower-princess'] }), id = 'wall-breakers';
     giveCard(w,team,id);
-    assert.ok(w.playCard(team,0,lane*ARENA.BRIDGE_X,team===0?2:-2));
+    assert.ok(w.playCard(team,0,x,team===0?2:-2));
     const pair = w.entities.filter(e=>e.cardId===id);
     w._kill(pair[1-survivor]);
     const runner = pair[survivor];
-    const tower = w.towers[1-team][lane<0?'left':'right'];
+    const tower = w.towers[1-team][x<0?'left':'right'];
     const events = run(w,9);
     assert.deepEqual(damageTo(events,runner.id,tower.type).map(e=>e.hp),[221,112,3]);
     assert.equal(tower.maxHp-tower.hp,302);
@@ -348,6 +349,85 @@ test('either Wall Breaker connects alone from either bridge after three Princess
 });
 
 const TROOPS = CARDS.filter((c) => c.type === 'troop');
+
+test('even Mini P.E.K.K.A duels trade every swing on the same tick', () => {
+  for (const firstTeam of [0, 1]) for (const separation of [1.4, 4.1, 8]) {
+    const w = new World();
+    quietTowers(w);
+    const sign = firstTeam === 0 ? 1 : -1;
+    const a = w.addEntity('breaker', firstTeam, 5, sign * separation / 2);
+    const b = w.addEntity('breaker', 1-firstTeam, 5, -sign * separation / 2);
+    run(w, 12, () => assert.equal(a.hp, b.hp));
+    assert.equal(a.alive, false);
+    assert.equal(b.alive, false);
+  }
+});
+
+test('a Mini P.E.K.K.A with a head start can finish an opponent before its swing lands', () => {
+  const w = new World();
+  quietTowers(w);
+  const a = w.addEntity('breaker', 0, 5, .7);
+  const b = w.addEntity('breaker', 1, 5, -.7, { deployTime: .3 });
+  run(w, 8);
+  assert.ok(a.alive);
+  assert.equal(b.alive, false);
+});
+
+test('equal-timing exchanges stay synchronized across every card body that can fight its mirror', () => {
+  for (const card of [...CARDS, ...TOWER_CARDS]) {
+    const def = UNITS[card.unit];
+    if (!def?.dmg || def.targets === 'buildings' || (def.flying && def.targets === 'ground')) continue;
+    const w = new World();
+    quietTowers(w);
+    const a = w.addEntity(card.unit, 0, 5, 2.55, {deployTime: .8});
+    const b = w.addEntity(card.unit, 1, 5, -2.55, {deployTime: .8});
+    for (let tick = 0; tick < steps(18) && a.alive; tick++) {
+      w.step();
+      w.drainEvents();
+      assert.equal(a.hp, b.hp, card.name + ' HP at tick ' + tick);
+      assert.equal(a.shield, b.shield, card.name + ' shield at tick ' + tick);
+      assert.equal(a.alive, b.alive, card.name + ' survival at tick ' + tick);
+    }
+  }
+});
+
+test('two lethal Fireballs arriving on the same tick draw when both Kings fall', () => {
+  const w = new World();
+  for (const team of [0, 1]) {
+    const target = w.towers[1-team].citadel;
+    target.hp = 1;
+    giveCard(w, team, 'comet');
+    assert.ok(w.playCard(team, 0, target.x, target.z));
+  }
+  run(w, 2);
+  assert.equal(w.winner, 'draw');
+  assert.deepEqual(w.players.map(p => p.stars), [3, 3]);
+});
+
+test('every playable card has the same opening timing from either side of the arena', () => {
+  const observed = new Set(['spawn', 'attack', 'shoot', 'damage', 'spellImpact', 'zone']);
+  for (const card of CARDS) {
+    const timings = [0, 1].map(team => {
+      const w = new World({seed: 11});
+      quietTowers(w);
+      const sign = team ? -1 : 1;
+      dummy(w, 'colossus', 1-team, 5, .2 * sign);
+      giveCard(w, team, card.id);
+      const player = w.players[team];
+      player.lastCard = 'comet'; // give Mirror a legal spell to copy
+      player.cycles[card.id] = card.cycles || 0;
+      assert.ok(w.playCard(team, 0, 5, 3 * sign), card.name);
+      const firstTick = {};
+      run(w, 6, (world, events) => {
+        for (const event of events) {
+          if (observed.has(event.type)) firstTick[event.type] ??= world.tick;
+        }
+      });
+      return firstTick;
+    });
+    assert.deepEqual(timings[0], timings[1], card.name);
+  }
+});
 const POINTS0 = [[-6, 4], [6, 4], [0, 5], [-8.6, 14.6], [8.6, 14.6], [0, 1.4]];
 
 for (const card of TROOPS) {

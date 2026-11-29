@@ -41,7 +41,11 @@ function dist(a, b) {
   return Math.sqrt(dx * dx + dz * dz);
 }
 
-function reach(a, t) { return dist(a, t) - t.radius; }
+// Both sides judge attack range before either side's movement for this tick.
+function reach(a, t) {
+  const dx = a.px - t.px, dz = a.pz - t.pz;
+  return Math.sqrt(dx * dx + dz * dz) - t.radius;
+}
 
 function aimY(t) { return t.y + t.def.height * 0.55; }
 
@@ -90,6 +94,9 @@ export class World {
     this._dead = [];
     this._fallen = [];
     this._struck = [];
+    this._blows = [];
+    this._hits = [];
+    this._killRewards = [];
     this._wp = { x: 0, z: 0, final: true };
     this._v = { x: 0, z: 0 };
     this._pt = { x: 0, z: 0 };
@@ -274,16 +281,28 @@ export class World {
 
     // 5. entities (newborns wait until the next step)
     const n = E.length;
+    // Collect hits and disables until every entity has advanced its attack clock.
+    this._collectingHits = true;
     for (let i = 0; i < n; i++) {
       const e = E[i];
       if (e.alive) this._updateEntity(e, dt);
     }
+    // A swing already released this tick still lands if another released swing kills its attacker.
+    for (const { attacker, target, mult, instant } of this._blows) {
+      this._landBlow(attacker, target, mult, instant);
+    }
+    this._blows.length = 0;
+    this._collectingHits = false;
+    for (const hit of this._hits) hit();
+    this._hits.length = 0;
 
     // 6. physics
     this._physics(dt);
 
     // 7. projectiles
     this._updateProjectiles(dt);
+    for (const reward of this._killRewards) reward();
+    this._killRewards.length = 0;
 
     // 8. deaths
     this._cleanup();
@@ -458,6 +477,10 @@ export class World {
   // ───────────────────────────── internals: damage & status ─────────────────────────────
 
   _damage(v, amount, srcTeam, sourceType) {
+    if (this._collectingHits) {
+      this._hits.push(() => this._damage(v, amount, srcTeam, sourceType));
+      return 0;
+    }
     if (!v.alive || !(amount > 0)) return 0;
     amount *= damageMultiplier(this, v);
     if (v.immortalUntil > this.time) amount = Math.min(amount, Math.max(0, v.hp - 1));
@@ -523,24 +546,28 @@ export class World {
   }
 
   _freeze(v, s) {
+    if (this._collectingHits) { this._hits.push(() => this._freeze(v, s)); return; }
     if (!v.alive || !(s > 0)) return;
     v.frozen = Math.max(v.frozen, s);
     this._disableNow(v);
   }
 
   _stun(v, s) {
+    if (this._collectingHits) { this._hits.push(() => this._stun(v, s)); return; }
     if (!v.alive || !(s > 0)) return;
     v.stunned = Math.max(v.stunned, s);
     this._disableNow(v);
   }
 
   _slow(v, pct, dur) {
+    if (this._collectingHits) { this._hits.push(() => this._slow(v, pct, dur)); return; }
     if (!v.alive || !(dur > 0)) return;
     v.slowPct = Math.max(v.slowT > 0 ? v.slowPct : 0, clamp(pct, 0, 0.95));
     v.slowT = Math.max(v.slowT, dur);
   }
 
   _knockback(v, dx, dz, D, srcTeam) {
+    if (this._collectingHits) { this._hits.push(() => this._knockback(v, dx, dz, D, srcTeam)); return; }
     if (!v.alive || v.kind !== 'unit' || v.hop > 0 || !(D > 0)) return;
     let d = Math.sqrt(dx * dx + dz * dz);
     if (d < 1e-6) { dx = 0; dz = teamSign(v.team); d = 1; }
@@ -555,6 +582,7 @@ export class World {
   }
 
   _pull(e, cx, cz, amount) {
+    if (this._collectingHits) { this._hits.push(() => this._pull(e, cx, cz, amount)); return; }
     const dx = cx - e.x;
     const dz = cz - e.z;
     const d = Math.sqrt(dx * dx + dz * dz);
@@ -576,6 +604,11 @@ export class World {
   }
 
   _hitOne(def, team, v, dmg, fromX, fromZ, sourceType) {
+    if (this._collectingHits) {
+      this._hits.push(() => this._hitOne(def, team, v, dmg, fromX, fromZ, sourceType));
+      return;
+    }
+    if (!v.alive) return;
     const amount = Math.round(v.kind === 'tower' ? dmg * def.towerDmgMult : dmg);
     this._damage(v, amount, team, sourceType);
     this._onHit(v, def.onHit, fromX, fromZ, team);
@@ -801,7 +834,7 @@ export class World {
   _land(e, t) {
     e.cooldown = Math.max(0, e.def.hitSpeed - e.attackT);
     e.attackT = -1;
-    this._landBlow(e, t, 1, false);
+    this._blows.push({ attacker: e, target: t, mult: 1, instant: false });
   }
 
   _landBlow(e, t, mult, instant) {
@@ -1000,7 +1033,7 @@ export class World {
         this._turn(e, t.x - e.x, t.z - e.z, dt);
         e.attackT = -1;
         e.cooldown = def.hitSpeed;
-        this._landBlow(e, t, def.charge.dmgMult, false);
+        this._blows.push({ attacker: e, target: t, mult: def.charge.dmgMult, instant: false });
         return;
       }
       this._setState(e, 'attack');
@@ -1011,7 +1044,7 @@ export class World {
     }
     if (def.ramp) this._resetBeam(e);
     if (def.pounce && this._tryPounce(e, t, r)) return;
-    this._moveTo(e, t.x, t.z, t, dt, rate);
+    this._moveTo(e, t.px, t.pz, t, dt, rate);
   }
 
   _march(e, dt, rate) {
@@ -1057,7 +1090,7 @@ export class World {
       this._setState(e, 'attack');
       e.attackT = -1;
       e.cooldown = def.hitSpeed;
-      this._landBlow(e, t, pc.dmgMult, true);
+      this._blows.push({ attacker: e, target: t, mult: pc.dmgMult, instant: true });
       return;
     }
     const dx = t.x - e.x;
@@ -1074,7 +1107,7 @@ export class World {
     const mz = e.z - oz;
     if (mx * mx + mz * mz < step * step * 0.09) { this._endDash(e); return; }
     const span = Math.max(0.05, e._dash0 - def.range);
-    const p = clamp(1 - (reach(e, t) - def.range) / span, 0, 1);
+    const p = clamp(1 - (dist(e, t) - t.radius - def.range) / span, 0, 1);
     e.y = baseY(e) + POUNCE_PEAK * Math.sin(Math.PI * p);
     this._turn(e, dx, dz, dt);
   }
@@ -1530,7 +1563,7 @@ export class World {
   _matchFlow() {
     const F = this._fallen;
     const P = this.players;
-    for (let i = 0; i < F.length && this.phase !== 'ended'; i++) {
+    for (let i = 0; i < F.length; i++) {
       const t = F[i];
       const owner = t.team;
       const atk = enemyOf(owner);
@@ -1540,8 +1573,12 @@ export class World {
         this._wake(this.towers[owner].citadel);
       }
       this._emit({ type: 'towerDown', team: owner, slot: t.slot, id: t.id, x: t.x, z: t.z, stars: [P[0].stars, P[1].stars] });
-      if (this.phase === 'overtime') this._end(atk, 'suddenDeath');
-      else if (t.slot === 'citadel') this._end(atk, 'citadel');
+    }
+    if (F.length) {
+      const kings = this.towers;
+      if (!kings[0].citadel.alive && !kings[1].citadel.alive) this._end('draw', 'draw');
+      else if (!kings[0].citadel.alive || !kings[1].citadel.alive) this._end(kings[0].citadel.alive ? 0 : 1, 'citadel');
+      else if (this.phase === 'overtime' && P[0].stars !== P[1].stars) this._end(P[0].stars > P[1].stars ? 0 : 1, 'suddenDeath');
     }
     F.length = 0;
     if (this.phase === 'ended') return;

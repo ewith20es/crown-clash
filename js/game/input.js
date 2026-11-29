@@ -48,9 +48,9 @@ export class CardInput {
     this.cancelGesture();
     this.drag = {
       index, pointerId: ev.pointerId, startX: ev.clientX, startY: ev.clientY,
-      moved: false,
+      moved: false, reselect: index === this.selected,
     };
-    this.select(index);
+    if (!this.drag.reselect) this.select(index);
     window.addEventListener('pointermove', this.onDragMove, { passive: true });
     window.addEventListener('pointerup', this.onDragUp);
     window.addEventListener('pointercancel', this.onDragUp);
@@ -82,6 +82,7 @@ export class CardInput {
     if (d.moved) {
       if (this.isOverArena(ev.clientY)) this.tryPlay(d.index, ev.clientX, ev.clientY);
     } else {
+      if (d.reselect) this.select(d.index);
       this.ui.hint('Tap the island to deploy');
     }
   }
@@ -139,7 +140,6 @@ export class CardInput {
     if (!this.battle.canPlayerAct()) return;
     if (ev.key >= '1' && ev.key <= '4') {
       const index = Number(ev.key) - 1;
-      if (this.selected === index) return;
       this.cancelGesture();
       this.select(index);
       this.ui.hint('Click the island to deploy');
@@ -160,7 +160,6 @@ export class CardInput {
   }
 
   select(index) {
-    if (index === this.selected) return;
     this.selected = index;
     this.ui.setSelected(index);
     this.audio.play('cardSelect');

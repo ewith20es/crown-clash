@@ -901,7 +901,11 @@ export class UI {
 
   setSelected(index) {
     const idx = toIndex(index);
-    if (idx === this._sel) return;
+    if (idx === this._sel) {
+      if (idx !== null) retrigger(this.slots[idx].lift, 'is-bobbing');
+      return;
+    }
+    if (this._sel != null) this.slots[this._sel].lift.classList.remove('is-bobbing');
     this._sel = idx;
     for (let i = 0; i < HAND; i++) this.slots[i].btn.classList.toggle('is-selected', i === idx);
     this.elBottom.classList.toggle('has-selection', idx !== null);
