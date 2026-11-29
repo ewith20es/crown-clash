@@ -209,6 +209,7 @@ export class Battle {
    * so the first appearance of a unit mid-fight doesn't stutter.
    */
   prewarm(decks) {
+    this.audio.preloadCards?.(decks.flat());
     const types = new Set(['spire', 'citadel']);
     const addType = (t) => {
       const u = UNITS[t];
@@ -298,7 +299,7 @@ export class Battle {
       this.world.spend(this.player, move);
       this.refreshHud(false);
       move.placement = this.startPlacement(res, handIndex);
-      this.audio.handleEvents([{ type: 'cardPlayed', team: this.player, x: res.x }], this.world, this.player);
+      this.audio.handleEvents([{ type: 'cardPlayed', cardId: res.deployment?.id ?? res.card.id, team: this.player, x: res.x }], this.world, this.player);
     } else {
       const signal = this.lesson && describeMove(this.world, this.player, handIndex, res, this.lesson.head);
       if (!this.world.playCard(this.player, handIndex, x, z)) return false;

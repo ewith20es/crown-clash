@@ -1,7 +1,36 @@
-// Procedural audio: every sound is synthesised with WebAudio at play time — no audio files.
+import { CARDS, CARD_BY_ID } from '../data/cards.js';
+
 // The engine stays silent (and allocates nothing) until unlock() is called from a user gesture.
 
 const AC = typeof window !== 'undefined' ? (window.AudioContext || window.webkitAudioContext) : null;
+
+const compact = text => text.toLowerCase().replace(/[^a-z0-9]/g, '');
+const localDeploy = {
+  skeletons: 'deploy_skeleton_01', archers: 'clash_archer_deploy_01', giant: 'giant_deploy_01',
+  knight: 'knight_deploy_31111', 'mini-pekka': 'minipekka_deploy_01', musketeer: 'musketeer_deploy_01',
+};
+const signatures = new Map(CARDS.map((card, index) => [card.id, index]));
+
+function loadArchive(repo) {
+  return fetch('https://api.github.com/repos/' + repo + '/git/trees/HEAD?recursive=1')
+    .then(r => r.json()).then(data => data.tree.filter(f => /\.(ogg|wav|mp3)$/i.test(f.path)).map(f => ({
+      path: f.path, url: 'https://raw.githubusercontent.com/' + repo + '/' + data.sha + '/' + f.path.split('/').map(encodeURIComponent).join('/'),
+    }))).catch(() => []);
+}
+
+function indexCards(files) {
+  const index = new Map();
+  for (const file of files) {
+    const parts = file.path.split('/');
+    const folder = /^cards$/i.test(parts[0]) ? parts[1] :
+      parts[0].match(/^card_(?:common|rare|epic|legendary|champion)_(.+)$/i)?.[1];
+    if (!folder) continue;
+    const key = compact(folder);
+    if (!index.has(key)) index.set(key, []);
+    index.get(key).push(file);
+  }
+  return index;
+}
 
 const MAX_VOICES = 26;
 
@@ -32,6 +61,7 @@ export class AudioEngine {
     this.musicMode = null;
     this.wantMusic = null;
     this.trackRequest = 0;
+    this.wantedCards = new Set();
     this.musicTimer = 0;
     this.step = 0;
     this.nextStepAt = 0;
@@ -45,12 +75,84 @@ export class AudioEngine {
   }
 
   /** Call from the first user gesture (browsers keep audio suspended until then). */
+  loadClip(url) {
+    if (!this.clipLoads.has(url)) {
+      this.clipLoads.set(url, fetch(url, { cache: 'force-cache' }).then(r => {
+        if (!r.ok) throw new Error('Audio unavailable');
+        return r.arrayBuffer();
+      }).then(bytes => this.ctx.decodeAudioData(bytes)).catch(() => null));
+    }
+    return this.clipLoads.get(url);
+  }
+
+  prepareClips() {
+    this.clipLoads = new Map();
+    this.clips = new Map();
+    const register = (name, url) => this.loadClip(url).then(buffer => {
+      if (buffer) this.clips.set(name, buffer);
+    });
+    const local = { start: 'big_horn_start_02_v2', cardSelect: 'grabcard_01', explosionBig: 'fire_ball_explo_02',
+      towerDown: 'building_destroyed_05', victory: 'win_tour_01', defeat: 'lose_tour_01', shot: 'musket_fire_02' };
+    for (const [name, file] of Object.entries(local)) {
+      register(name, new URL('../../assets/sfx/' + file + '.ogg', import.meta.url).href);
+    }
+    this.archive = loadArchive('Henrylq/Clash-Royale-SFX');
+    this.cardIndex = Promise.all([this.archive, loadArchive('Benantana/Clash-Royale-Sound-Effects')])
+      .then(([first, second]) => indexCards([...first, ...second]));
+    this.preloadCards([...this.wantedCards, 'wall-breakers']);
+  }
+
+  preloadCards(ids) {
+    for (const id of new Set(ids)) {
+      const card = CARD_BY_ID[id];
+      if (!card) continue;
+      this.wantedCards.add(id);
+      if (!this.cardIndex) continue;
+      const run = card.family === 'wall-breakers';
+      const key = run ? 'wallBreakersRun' : id;
+      this.pendingClips ??= new Set();
+      if (this.pendingClips.has(key)) continue;
+      this.pendingClips.add(key);
+      const local = localDeploy[card.family];
+      const localUrl = local && new URL('../../assets/sfx/' + local + '.ogg', import.meta.url).href;
+      const load = async () => {
+        if (localUrl) {
+          const buffer = await this.loadClip(localUrl);
+          if (buffer) { this.clips.set(key, buffer); return; }
+        }
+        const index = await this.cardIndex;
+        const files = index.get(compact(card.id)) || index.get(compact(card.family)) || [];
+        const priorities = run ? [/scream|yell/, /run|charge/, /deploy|spawn/] :
+          [/deploy|spawn|summon/, /cast|launch/, /voice|attack/];
+        for (const pattern of priorities) {
+          const file = files.find(f => pattern.test(f.path.split('/').pop().toLowerCase()));
+          if (!file) continue;
+          const buffer = await this.loadClip(file.url);
+          if (buffer) { this.clips.set(key, buffer); return; }
+        }
+      };
+      load();
+    }
+  }
+
+  playCardCue(id, pan, gain) {
+    const card = CARD_BY_ID[id];
+    if (!card || card.family === 'wall-breakers') { this.play('deploy', { pan, gain }); return; }
+    if (this.clips?.has(id)) { this.play(id, { pan, gain, important: true, rate: card.variant === 'evolution' ? 0.9 : card.variant === 'hero' ? 1.1 : 1 }); return; }
+    const n = signatures.get(id);
+    const freq = NOTE(43 + n % 24);
+    this.tone({ type: card.type === 'spell' ? 'sine' : 'triangle', freq,
+      freqEnd: freq * (1.12 + Math.floor(n / 24) * 0.13), dur: 0.15, gain: 0.17 * gain, pan });
+    this.preloadCards([id]);
+  }
+
   unlock() {
     if (!AC) return;
     try {
       if (!this.ctx) {
         this.ctx = new AC({ latencyHint: 'interactive' });
         this.build();
+        this.prepareClips();
       }
       if (this.ctx.state === 'suspended') this.ctx.resume();
       if (this.wantMusic !== this.musicMode) this.music(this.wantMusic);
@@ -201,6 +303,19 @@ export class AudioEngine {
       this.lastAt.set(name, now);
     }
     if (this.voices >= MAX_VOICES && !opts.important) return;
+    const clip = this.clips?.get(name);
+    if (clip) {
+      const source = this.ctx.createBufferSource();
+      source.buffer = clip;
+      source.playbackRate.value = opts.rate ?? 1;
+      const gain = this.ctx.createGain();
+      gain.gain.value = (opts.gain ?? 1) * 0.7;
+      source.connect(gain);
+      this.out(gain, opts.pan);
+      this.track(source);
+      source.start();
+      return;
+    }
     const fn = CUES[name];
     if (fn) fn(this, opts.pan || 0, opts.gain ?? 1);
   }
@@ -212,7 +327,11 @@ export class AudioEngine {
       const ev = events[i];
       const pan = typeof ev.x === 'number' ? (ev.x / 9) * (player === 0 ? 0.6 : -0.6) : 0;
       switch (ev.type) {
-        case 'cardPlayed': this.play('deploy', { pan, gain: ev.team === player ? 1 : 0.7, important: true }); break;
+        case 'cardPlayed': this.playCardCue(ev.cardId, pan, ev.team === player ? 1 : 0.7); break;
+        case 'wallBreakersRun':
+          if (this.clips?.has('wallBreakersRun')) this.play('wallBreakersRun', { pan, important: true });
+          else this.tone({ type: 'sawtooth', freq: 650, freqEnd: 1180, lowpass: 1800, dur: 0.23, gain: 0.08, pan });
+          break;
         case 'spellCast': this.play('spellCast', { pan }); break;
         case 'shoot': {
           const k = ev.projKind;
@@ -274,15 +393,15 @@ export class AudioEngine {
       this.trackSource = null;
     }
     if (!this.musicMode) return;
-    this.trackBuffer ??= fetch(new URL('../../assets/music/montagem-tomada-slowed.mp3', import.meta.url))
-      .then(response => {
-        if (!response.ok) throw new Error('Music file unavailable');
-        return response.arrayBuffer();
-      })
-      .then(bytes => this.ctx.decodeAudioData(bytes))
-      .catch(() => null);
+    const trackBuffer = this.archive.then(files => {
+      const music = files.filter(f => /^Music\//i.test(f.path));
+      const entry = this.musicMode === 'menu'
+        ? music.find(f => /menu|lobby/i.test(f.path))
+        : music.find(f => /battle.*loop|loop.*battle/i.test(f.path)) || files.find(f => /^Arenas\//i.test(f.path) && /loop/i.test(f.path));
+      return entry ? this.loadClip(entry.url) : null;
+    });
     const request = ++this.trackRequest;
-    this.trackBuffer.then(buffer => {
+    trackBuffer.then(buffer => {
       if (request !== this.trackRequest || !this.musicMode) return;
       if (!buffer) {
         this.step = 0;
@@ -290,20 +409,11 @@ export class AudioEngine {
         this.musicTimer = setInterval(() => this.schedule(), 90);
         return;
       }
-      const section = {
-        menu: [0, 16, 0.30], battle: [16, 56, 0.48],
-        surge: [40, 72, 0.55], overtime: [48, 80, 0.58],
-      }[this.musicMode];
-      this.trackGain ??= this.ctx.createGain();
-      this.trackGain.connect(this.musicBus);
-      this.trackGain.gain.value = section[2];
       const source = this.ctx.createBufferSource();
       source.buffer = buffer;
       source.loop = true;
-      source.loopStart = section[0];
-      source.loopEnd = section[1];
-      source.connect(this.trackGain);
-      source.start(0, source.loopStart);
+      source.connect(this.musicBus);
+      source.start();
       this.trackSource = source;
     });
   }

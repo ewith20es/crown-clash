@@ -56,6 +56,7 @@ class Game {
     this.fx = new Fx(this.stage);
     this.overlay = new Overlay(overlayCanvas, this.stage);
     this.audio = new AudioEngine();
+    this.audio.preloadCards(this.state.deck);
     this.audio.setEnabled({ sfx: this.state.settings.sfx, music: this.state.settings.music });
 
     this.ui = new UI(document.getElementById('ui-root'), {

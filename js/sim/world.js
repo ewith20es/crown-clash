@@ -213,8 +213,10 @@ export class World {
       this._emit({ type: 'tunnel', team, cardId: card.id, fromX: from.x, fromZ: from.z, toX: res.x, toZ: res.z, duration });
       return true;
     }
+    const runCue = card.family === 'wall-breakers' ? { played: false } : null;
     for (const member of this.deploymentPositions(card, team, res.x, res.z)) {
-      this._spawnAt(member.unit, team, member.x, member.z, UNITS[member.unit].deployTime + member.delay, card.id);
+      const troop = this._spawnAt(member.unit, team, member.x, member.z, UNITS[member.unit].deployTime + member.delay, card.id);
+      if (runCue) troop.runCue = runCue;
     }
     return true;
   }
@@ -596,6 +598,10 @@ export class World {
   _setState(e, s) {
     if (e.state === s) return;
     if (e.state === 'move' && e.def.charge) { e.chargeDist = 0; e.charged = false; }
+    if (s === 'move' && e.runCue && !e.runCue.played) {
+      e.runCue.played = true;
+      this._emit({ type: 'wallBreakersRun', team: e.team, x: e.x, z: e.z });
+    }
     e.state = s;
     e.stateTime = 0;
   }
