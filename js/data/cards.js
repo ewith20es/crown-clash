@@ -489,12 +489,22 @@ for (const card of CARDS) {
 export const FAMILY_FORMS = deepFreeze(families);
 export const DECK_SLOTS = Object.freeze(['evolution', 'hero', 'wild', 'regular', 'regular', 'regular', 'regular', 'regular']);
 export const SLOT_LABELS = Object.freeze({ evolution: 'Evolution', hero: 'Hero / Champion', wild: 'Wild', regular: 'Regular' });
+const QUEEN_SLOTS = Object.freeze(['regular', 'wild', 'combined', ...DECK_SLOTS.slice(3)]);
+export function slotsForDeck(deck) {
+  return deck?.[2] === 'archer-queen-evolution' ? QUEEN_SLOTS : DECK_SLOTS;
+}
 
 /** Wild keeps an incoming special form. A new dual-form family starts as an Evolution. */
-export function formForSlot(id, slot, wildForm) {
-  const card = CARD_BY_ID[id], target = DECK_SLOTS[slot];
+export function formForSlot(id, slot, wildForm, deck) {
+  const card = CARD_BY_ID[id], target = slotsForDeck(deck)[slot];
   const forms = FAMILY_FORMS[card?.family];
   if (!forms || !target) return null;
+  // A saved normal Queen in Wild must never silently consume another slot.
+  if (card.family === 'archer-queen') {
+    if (slot === 2 && (wildForm || card.variant) === 'evolution') return forms.evolution.id;
+    return slot === 1 || slot === 2 ? forms.base.id : null;
+  }
+  if (target === 'combined') return null;
   if (forms.base.rarity === 'champion' && target !== 'hero' && target !== 'wild') return null;
   if (target === 'wild') {
     const preference = wildForm || card.variant;
@@ -519,7 +529,8 @@ export const OPPONENTS = deepFreeze([
   { id: 'verda', name: 'Keeper Verda', title: 'Wild Bloom', deck: ['podstrider', 'bloomtender', 'slingtoad', 'frostsnail', 'breaker', 'seedpod', 'blight', 'glimmers'] },
   { id: 'pell', name: 'Delver Pell', title: 'Deep Delve', deck: ['drillworm', 'titan', 'coilcrab', 'sunlens', 'shardlynx', 'maelstrom', 'aetherwell', 'skyfork'] },
   { id: 'orrin', name: 'Marshal Orrin', title: 'Siegeworks', deck: ['bombard', 'sentry', 'longshot', 'warden', 'frostsnail', 'comet', 'overclock', 'mites'] },
-].map(opponent => ({ ...opponent, deck: opponent.deck.map((id, slot) => formForSlot(id, slot)) })));
+  { id: 'court', name: 'Ember Court', title: 'Royal Escort', deck: ['mites', 'barbarian-king', 'archer-queen-evolution', 'goblins', 'bats', 'comet', 'shardstorm', 'sentry'] },
+].map(opponent => ({ ...opponent, deck: opponent.deck.map((id, slot) => formForSlot(id, slot, undefined, opponent.deck)) })));
 
 export function specialKind(card) {
   if (card?.variant === 'evolution') return 'evolution';
@@ -527,8 +538,9 @@ export function specialKind(card) {
   return 'regular';
 }
 
-export function cardFitsSlot(id, slot) {
-  const card = CARD_BY_ID[id], kind = specialKind(card), target = DECK_SLOTS[slot];
+export function cardFitsSlot(id, slot, deck) {
+  if (id === 'archer-queen-evolution') return slot === 2;
+  const card = CARD_BY_ID[id], kind = specialKind(card), target = slotsForDeck(deck)[slot];
   return !!card && card.type !== 'tower' && !!target && (kind === 'regular' || target === 'wild' || target === kind);
 }
 
@@ -545,12 +557,15 @@ export function isValidDeck(deck) {
 /** Migrate pre-slot saves without losing ordinary cards or resetting player progress. */
 export function normalizeDeck(deck) {
   if (!hasDeckCards(deck)) return [...DEFAULT_DECK];
-  if (isValidDeck(deck)) return deck.map((id, slot) => formForSlot(id, slot));
+  if (isValidDeck(deck)) return deck.map((id, slot) => formForSlot(id, slot, undefined, deck));
   const next = new Array(8).fill(null), regular = [];
+  if (deck.includes('archer-queen-evolution')) next[2] = 'archer-queen-evolution';
   for (const id of deck) {
+    if (id === 'archer-queen-evolution') continue;
     const kind = specialKind(CARD_BY_ID[id]);
     if (kind === 'regular') { regular.push(id); continue; }
-    const slot = [kind === 'evolution' ? 0 : 1, 2].find(i => next[i] === null);
+    const slots = next[2] === 'archer-queen-evolution' ? [1] : [kind === 'evolution' ? 0 : 1, 2];
+    const slot = slots.find(i => next[i] === null);
     if (slot !== undefined) next[slot] = id;
     else if (CARD_BY_ID[id].baseId) regular.push(CARD_BY_ID[id].baseId);
   }
@@ -563,7 +578,7 @@ export function normalizeDeck(deck) {
     const index = regular.indexOf(deck[i]);
     if (next[i] === null && index >= 0) next[i] = regular.splice(index, 1)[0];
   }
-  return next.map((id, slot) => formForSlot(id || regular.shift(), slot));
+  return next.map((id, slot) => formForSlot(id || regular.shift(), slot, undefined, next));
 }
 
 export function averageCost(deck) {
@@ -588,6 +603,16 @@ export function cardStats(card) {
   add('Level', card.level);
   if(card.ability){add('Ability cost',card.ability.cost+' elixir');add('Ability uses',card.ability['Ability charges']||'1');}
   if(card.variant==='evolution')add('Evolution cycles',card.cycles);
+  if (card.ability?.cast) add(card.ability.name, card.ability.cast+'s cast');
+  if (card.family==='barbarian-king') {
+    add('Pull radius',card.ability.radius+' tiles');
+    add('Impact',card.ability.damage+' damage within '+card.ability.impact+' tiles');
+  }
+  if (card.id==='archer-queen-evolution') {
+    const companion=UNITS['sneaky-archer'];
+    add('Sneaky Archers','2 × '+companion.hp+' HP');
+    add('Each Archer',companion.dmg+' damage every '+companion.hitSpeed+'s');
+  }
   if (card.type === 'spell') {
     const s = card.spell;
     if (s.radius) add('Radius', `${s.radius} tiles`);
@@ -659,7 +684,7 @@ export function cardStats(card) {
 /** Short ability sentences for a card (may be empty). Used by the deck builder's detail panel. */
 export function cardAbilities(card) {
   const out = [];
-  if (card.variant === 'evolution') out.push(`Evolution: activates after ${card.cycles} regular deployments of this card.`);
+  if (card.variant === 'evolution') out.push(`Evolves after ${card.cycles} regular deployment${card.cycles===1?'':'s'}.`);
   if (card.ability) out.push(`Ability: costs ${card.ability.cost} elixir. Use the ability button after deployment.`);
   if (card.type === 'spell') return out;
   const u = UNITS[card.unit];

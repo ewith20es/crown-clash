@@ -18,9 +18,9 @@ function target(w, type, x = 3, z = -4) {
   const e = w.addEntity(type, 1, x, z); e.stunned = 1e9; return e;
 }
 
-test('186 unique real cards expose level 11 stats, including every spawned unit', () => {
-  assert.equal(CARDS.length, 186);
-  assert.equal(new Set(CARDS.map(c => c.name)).size, 186);
+test('188 unique card forms expose level 11 stats, including every spawned unit', () => {
+  assert.equal(CARDS.length, 188);
+  assert.equal(new Set(CARDS.map(c => c.name)).size, 188);
   for (const c of CARDS) {
     assert.equal(c.level, 11);
     assert.ok(cardStats(c).some(r => r.label === 'Level' && r.value === '11'));

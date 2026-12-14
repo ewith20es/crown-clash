@@ -18,10 +18,10 @@ function play(w,id,x=5,z=5){
 function run(w,t){for(let i=0;i<Math.ceil(t*30);i++)w.step();}
 
 test('complete reference roster, portraits, filters and family-safe saved decks',()=>{
-  assert.equal(CARDS.filter(c=>c.variant==='base').length,123);
-  assert.equal(filterAndSort(CARDS,'evolution').length,45);
+  assert.equal(CARDS.filter(c=>c.variant==='base').length,124);
+  assert.equal(filterAndSort(CARDS,'evolution').length,46);
   assert.equal(filterAndSort(CARDS,'hero').length,18);
-  assert.equal(filterAndSort(CARDS,'champion').length,8);
+  assert.equal(filterAndSort(CARDS,'champion').length,9);
   assert.equal(TOWER_CARDS.length,4);
   for(const c of [...CARDS,...TOWER_CARDS]){
     assert.ok(COLLECTION_SOURCE.some(r=>r.slug===c.family));

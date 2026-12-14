@@ -1,6 +1,7 @@
 // The collection displays families. Deck IDs record the form activated by each slot.
-import { TOWER_CARDS, COLLECTION_CARDS, FAMILY_FORMS, CARD_BY_ID, DECK_SLOTS, SLOT_LABELS, averageCost, cardStats, cardAbilities } from '../data/cards.js';
+import { TOWER_CARDS, COLLECTION_CARDS, FAMILY_FORMS, CARD_BY_ID, DECK_SLOTS, SLOT_LABELS, slotsForDeck, averageCost, cardStats, cardAbilities } from '../data/cards.js';
 import { DeckDrag } from './deckdrag.js';
+import { modifiersFor, TIERS } from '../data/modifiers.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
 import { createCard, applyArtAll } from './card.js';
@@ -75,14 +76,7 @@ export class DeckBuilder {
     this.towerSelect=h('select',{'aria-label':'Tower troop',onchange:()=>ctx.setTower(this.towerSelect.value)});
     for(const t of TOWER_CARDS)this.towerSelect.appendChild(h('option',{value:t.id,text:t.name}));
     const towerTools=h('label',{class:'tower-picker'},h('span',{text:'Tower troop'}),this.towerSelect,h('span',{class:'tower-picker__note',text:'Separate from your 8-card deck'}));
-    this.wildSwitch = h('button', { type: 'button', class: 'wild-switch', role: 'switch',
-      onclick: () => {
-        const id = this.deck()[2];
-        const mode = CARD_BY_ID[id].variant === 'hero' ? 'evolution' : 'hero';
-        this.pick = null;
-        this.commit(replaceInDeck(this.deck(), 2, id, mode), 2);
-      } }, h('span', {text:'Evo'}), h('span', {text:'Hero'}));
-    this.wildControl = h('div', {class:'wild-control'}, h('span',{text:'Wild form'}), this.wildSwitch);
+    this.wildControl = h('div', {class:'wild-control'});
 
     this.gridEl = h('div', { class: 'coll-grid', id: 'ui-coll-grid', role: 'tabpanel', 'aria-label': 'Card collection' });
     const thumbs = ctx.getThumbs();
@@ -138,22 +132,39 @@ export class DeckBuilder {
 
   renderSlots() {
     const deck = this.deck();
+    const slots = slotsForDeck(deck);
     const thumbs = this.ctx.getThumbs();
     for (let i = 0; i < 8; i++) {
       const id = deck[i];
       const b = this.slotBtns[i];
-      if (this.slotIds[i] !== id) {
+      if (this.slotIds[i] !== id || this.layout !== slots) {
         this.slotIds[i] = id;
-        b.replaceChildren(h('span', { class: 'deck-slot__label', text: i < 3 ? SLOT_LABELS[DECK_SLOTS[i]] : `Slot ${i + 1}` }), createCard(id, 'slot', thumbs));
+        const label = slots[i] === 'combined' ? 'Evo + Hero' : i < 3 ? SLOT_LABELS[slots[i]] : `Slot ${i + 1}`;
+        b.className = 'deck-slot slot--' + (slots[i] === 'combined' ? 'evolution' : slots[i]);
+        b.replaceChildren(h('span', { class: 'deck-slot__label', text: label }), createCard(id, 'slot', thumbs));
         const c = CARD_BY_ID[id];
-        b.setAttribute('aria-label', c ? `${SLOT_LABELS[DECK_SLOTS[i]]} slot ${i + 1}: ${c.name}, ${c.cost} elixir` : `Deck slot ${i + 1}`);
+        b.setAttribute('aria-label', c ? `${label} slot ${i + 1}: ${c.name}, ${c.cost} elixir` : `Deck slot ${i + 1}`);
       }
     }
     this.avgVal.textContent = averageCost(deck).toFixed(1);
-    const wild = CARD_BY_ID[deck[2]], forms = FAMILY_FORMS[wild.family];
-    this.wildControl.hidden = !(forms.evolution && forms.hero);
-    this.wildSwitch.setAttribute('aria-label', `Use Hero form for ${forms.base.name} in the Wild slot`);
-    this.wildSwitch.setAttribute('aria-checked', String(wild.variant === 'hero'));
+    this.layout = slots;
+    this.wildControl.replaceChildren();
+    for (const slot of [2, 1]) {
+      const id = deck[slot], card = CARD_BY_ID[id], forms = FAMILY_FORMS[card.family];
+      const queen = slot === 2 && card.family === 'archer-queen';
+      if (!queen && !(slots[slot] === 'wild' && forms.evolution && forms.hero)) continue;
+      const alt = queen ? 'Base' : 'Hero';
+      this.wildControl.append(h('span',{text:queen ? 'Queen' : 'Wild form'}),
+        h('button', {type:'button',class:'wild-switch',role:'switch',
+          'aria-label':`Use ${alt} form for ${forms.base.name}`,
+          'aria-checked':String(card.variant !== 'evolution'),
+          onclick: () => {
+            const mode = card.variant === 'evolution' ? (queen ? 'base' : 'hero') : 'evolution';
+            this.pick = null;
+            this.commit(replaceInDeck(this.deck(), slot, id, mode), slot);
+          }}, h('span',{text:'Evo'}), h('span',{text:alt})));
+    }
+    this.wildControl.hidden = !this.wildControl.childElementCount;
   }
 
   renderGrid() {
@@ -314,8 +325,13 @@ export class DeckBuilder {
             h('span', { class: `tag tag--rarity rarity-text--${card.rarity}`, text: RARITY_LABEL[card.rarity] || card.rarity }),
             h('span', { class: 'tag tag--cost' }, h('span', { class: 'tag__icon', html: icon('aether') }), `${card.cost}`)),
           h('p', { class: 'detail__desc', text: card.desc || '' }),
-          h('p',{class:'detail__slot-rule',text:card.rarity === 'champion' ? 'Equip in the Hero / Champion or Wild slot.' : forms.length > 1 ? 'The deck slot activates the form. Preview its stats below.' : 'Fits any deck slot.'}),
+          h('p',{class:'detail__slot-rule',text:card.family === 'archer-queen' ? 'Place in slot 3 and switch to Evo to combine Hero and Evolution. Slot 1 becomes regular and slot 2 becomes Wild.' : card.rarity === 'champion' ? 'Equip in the Hero / Champion or Wild slot.' : forms.length > 1 ? 'The deck slot activates the form. Preview its stats below.' : 'Fits any deck slot.'}),
           formButtons,
+          h('details', { class: 'modifier-preview' },
+            h('summary', { text: 'Chaos modifiers' }),
+            modifiersFor(id).map(({ title, desc }, i) =>
+              h('p', { dataset: { tier: TIERS[i] } }, h('b', { text: TIERS[i] + ' · ' + title }), desc)),
+            h('p', { dataset: { tier: 'legendary' } }, h('b', { text: 'Legendary' }), 'Your first pick gains all three effects in round 4.')),
           stats,
           abil)),
       action);

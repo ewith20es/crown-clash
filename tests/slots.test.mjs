@@ -13,9 +13,9 @@ function play(w,id) {
   assert.equal(w.playCard(0,0,5,6),true);
 }
 
-test('every special card has exactly its two legal slots; regular cards fit all eight',()=>{
+test('each special form has its legal slots and regular cards fit all eight',()=>{
   for(const c of CARDS) {
-    const expected=specialKind(c)==='evolution'?[0,2]:specialKind(c)==='hero'?[1,2]:[0,1,2,3,4,5,6,7];
+    const expected=c.id==='archer-queen-evolution'?[2]:specialKind(c)==='evolution'?[0,2]:specialKind(c)==='hero'?[1,2]:[0,1,2,3,4,5,6,7];
     assert.deepEqual(Array.from({length:8},(_,i)=>i).filter(i=>cardFitsSlot(c.id,i)),expected,c.id);
     assert.ok(isValidDeck(deckWith(c.id)),c.id);
   }
@@ -36,7 +36,7 @@ test('deck swaps resolve forms at both ends and keep Champions in eligible slots
   assert.equal(swapSlots(deck,1,3),null);
 });
 test('the collection lists each family once and filters on available forms',()=>{
-  assert.equal(filterAndSort().length,123);
+  assert.equal(filterAndSort().length,124);
   for(const filter of FILTERS){
     const matches=filterAndSort(CARDS,filter);
     assert.equal(new Set(matches.map(c=>c.family)).size,matches.length);
@@ -59,7 +59,7 @@ test('old saves migrate and overflow forms become regular without duplicate fami
   const deck=normalizeDeck(old);
   assert.ok(isValidDeck(deck));assert.equal(deck[0],'archers-evolution');assert.equal(deck[1],'knight-hero');assert.equal(deck[2],'giant-evolution');
   assert.ok(deck.includes('longshot'));assert.deepEqual(normalizeDeck(deck),deck);
-  const champions=CARDS.filter(c=>c.rarity==='champion').map(c=>c.id);
+  const champions=CARDS.filter(c=>c.rarity==='champion'&&c.variant==='base').slice(0,8).map(c=>c.id);
   const migrated=normalizeDeck(champions);
   assert.ok(isValidDeck(migrated));assert.equal(migrated.filter(id=>CARD_BY_ID[id].rarity==='champion').length,2);
   assert.deepEqual(normalizeDeck(['bad']),[...DEFAULT_DECK]);

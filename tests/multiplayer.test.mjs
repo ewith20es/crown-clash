@@ -23,6 +23,172 @@ function arena() {
   };
 }
 
+test('lobby shows only available peers and keeps session tokens, decks and private rooms out', () => {
+  const { ask, advance } = arena();
+  for (const name of ['', '  ', 'X'.repeat(17), '<bad>', 'x\u202ey']) {
+    assert.throws(() => ask(1, 'lobby', { name }), /letters/);
+  }
+  assert.throws(() => ask(7, 'lobby', { name: 'Sun', available: 'invalid' }), /availability/);
+  assert.deepEqual(ask(1, 'lobby', { name: '  Blue   Jay ' }).roster, []);
+  ask(2, 'create', { name: 'Private' });
+  ask(3, 'find', { name: 'Quick' });
+  const [peer] = ask(4, 'lobby', { name: 'Élan' }).roster;
+  assert.deepEqual(peer, { id: peer.id, name: 'Blue Jay', available: 'both' });
+  assert.ok(peer.id && peer.id !== '1'.padStart(32, '0'));
+  const own = ask(1, 'sync', { available: 'normal' }).roster;
+  assert.deepEqual(own.map(p => p.name), ['Élan']);
+  for (const target of [peer.id, own[0].id]) {
+    assert.ok(ask(4, 'sync', { target, mode: 'chaos' }).message);
+  }
+  advance(9000);
+  assert.deepEqual(ask(4, 'sync').roster, []);
+  assert.ok(ask(4, 'sync', { target: peer.id, mode: 'normal' }).message);
+  ask(1, 'sync');
+  ask(1, 'leave');
+  assert.deepEqual(ask(4, 'sync').roster, []);
+});
+
+test('Play targets one named opponent and both clients receive the chosen mode and private upgrade offers', () => {
+  const { ask, service, advance } = arena();
+  ask(1, 'lobby', { name: 'Iris' });
+  const [iris] = ask(2, 'lobby', { name: 'Oak' }).roster;
+  const [, oak] = ask(3, 'lobby', { name: 'Fern' }).roster;
+  const start = ask(2, 'sync', { target: iris.id, mode: 'chaos' });
+  assert.deepEqual(start.frame.names, ['Iris', 'Oak']);
+  assert.equal(start.frame.mode, 'chaos');
+  assert.equal(ask(1, 'sync', { target: oak.id, mode: 'normal' }).frame.mode, 'chaos');
+  assert.equal(service.matches.size, 1);
+  assert.deepEqual(ask(3, 'sync', { target: iris.id, mode: 'chaos' }).roster, []);
+  for (const t of [1, 2]) ask(t, 'sync', { ready: true });
+  for (let i = 0; i < 61; i++) advance(100);
+  const first = decodeUpdate(ask(1, 'sync', { v: 1 }).wire);
+  const frame = first.packet.frame;
+  assert.deepEqual(frame.names, start.frame.names);
+  assert.equal(frame.mode, 'chaos');
+  assert.equal(frame.players[1].chaos, undefined);
+  const { options, round } = frame.players[0].chaos;
+  assert.equal(options.length, 2);
+  assert.equal(frame.tick, 120);
+  const other = ask(2, 'sync').frame.players[1].chaos;
+  assert.deepEqual(other.remaining, frame.players[0].chaos.remaining);
+  const command = { type: 'upgrade', id: options[1], round, seq: 1 };
+  const wire = ask(1, 'sync', { v: 1, base: first.baseline.serial, command }).wire;
+  const picked = decodeUpdate(wire, first.baseline).packet;
+  assert.ok(picked.accepted);
+  const [card, tier] = options[1].split(':');
+  assert.deepEqual(picked.frame.players[0].chaos.upgrades, { [card]: tier });
+  assert.ok(picked.frame.players[0].chaos.remaining);
+  assert.equal(ask(1, 'sync', { command: { ...command, seq: 2 } }).accepted, false);
+  assert.equal(ask(2, 'sync', { command: { ...command, id: 'fake' } }).accepted, false);
+  assert.ok(ask(2, 'sync', { command: { ...command, id: other.options[0], seq: 2 } }).accepted);
+  advance(100);
+  const resumed = ask(1, 'sync').frame;
+  assert.equal(resumed.tick, 123);
+  assert.equal(resumed.players[0].chaos.remaining, 0);
+});
+
+test('quick matches separate modes and private guests inherit the host mode', () => {
+  const { ask } = arena();
+  ask(1, 'find', { mode: 'chaos' });
+  assert.equal(ask(2, 'find').status, 'waiting');
+  assert.equal(ask(3, 'find', { mode: 'chaos' }).frame.mode, 'chaos');
+  assert.equal(ask(4, 'find').frame.mode, 'normal');
+  const { code } = ask(5, 'create', { mode: 'chaos' });
+  assert.equal(ask(6, 'join', { code }).frame.mode, 'chaos');
+});
+
+
+
+test('two clients agree on Queen cycles, cloak, King rage, grab and reconnect', () => {
+  const {service,ask,advance} = arena();
+  const king = 'barbarian-king', evo = 'archer-queen-evolution';
+  const deck = ['warden',king,evo,...DEFAULT_DECK.slice(3)];
+  const clients = [new OnlineWorld(),new OnlineWorld()];
+  const bases = [], cursors = [], seq = [0,0];
+  function sync(t,fields={}) {
+    const {wire} = ask(t+1,'sync',{v:1,base:bases[t]?.serial,cursor:cursors[t],...fields});
+    const {packet,baseline} = decodeUpdate(wire,bases[t]);
+    bases[t]=baseline;
+    cursors[t]=packet.cursor;
+    clients[t].apply(packet.frame);
+    return packet;
+  }
+  for (let i=1;i<=2;i++) ask(i,'find',{deck,timedEffects:true});
+  sync(0,{ready:true});sync(1,{ready:true});advance(1000);
+  const w = [...service.matches][0].world;
+  function card(t,id,x,z) {
+    // Fix the opening hand and funds so the scenario is independent of server shuffle.
+    w.players[t].hand[0]=id;
+    w.players[t].aether=10;
+    const response=sync(t,{command:{seq:++seq[t],type:'card',card:id,index:0,x,z}});
+    assert.equal(response.accepted,true);
+  }
+  function run(ms) {
+    for(let i=0;i<ms;i+=100) advance(100);
+    sync(0);sync(1);
+  }
+  card(0,king,5,3);
+  card(1,evo,-5,-8);
+  assert.equal(clients[1].players[1].cycles[evo],1);
+  card(1,evo,5,-3);
+  card(1,'mites',4,-3);
+  run(1500);
+  const k=w.entities.find(e=>e.type===king), q=w.entities.find(e=>e.type===evo);
+  assert.equal(clients[0].abilities(0).find(a=>a.id===k.id).rage,3);
+  card(1,'shardstorm',-6,4);
+  assert.equal(clients[1].players[1].cycles[evo],0);
+  for (const [t,id] of [[0,k.id],[1,q.id]]) {
+    const command={seq:++seq[t],type:'ability',id};
+    assert.ok(sync(t,{command}).accepted);
+    assert.ok(sync(t,{command}).accepted);
+  }
+  assert.equal(w.pending.filter(p=>p.kind==='championCast').length,2);
+  run(1400);
+  bases[1]=null;
+  sync(1);
+  for (const view of clients) {
+    assert.equal(view.getEntity(k.id).championState,'rage');
+    assert.equal(view.getEntity(q.id).championState,'cloak');
+    assert.equal(view.entities.filter(e=>e.championState==='cloak').length,3);
+    assert.equal(view.zones.filter(z=>z.kind==='gauntlet').length,1);
+  }
+  run(2000);
+  for (const view of clients) {
+    assert.equal(view.zones.length,0);
+    assert.equal(view.getEntity(q.id)?.hp,w.getEntity(q.id)?.hp);
+    assert.ok(!view.entities.some(e=>e.type==='sneaky-archer'));
+  }
+  run(1300);
+  for (const view of clients) assert.ok(!view.entities.some(e=>e.championState==='cloak'));
+});
+
+test('a cloak change uses one entity delta and no repeat traffic for an unchanged effect',()=>{
+  const world = new World();
+  const queen = world.addEntity('archer-queen-evolution',0,4,7,{cardId:'archer-queen-evolution'});
+  const meta = {live:true,seq:0,accepted:true,cursor:0,events:[],timedEffects:true,localElixir:true};
+  let server, client, serial=0;
+  function sync() {
+    const update = encodeUpdate(world,0,meta,++serial,server);
+    const wire = JSON.parse(JSON.stringify(update.wire));
+    const decoded = decodeUpdate(wire,client);
+    server = update.baseline;
+    client = decoded.baseline;
+    const row = decoded.packet.frame.entities.find(row=>row[0]===queen.id);
+    assert.equal(row[entityFields.indexOf('championState')],queen.championState??null);
+    return wire[3];
+  }
+  sync();
+  queen.championState='cloak';
+  const change=sync();
+  assert.equal(change.length,1);
+  assert.equal(change[0].length,3);
+  assert.equal(change[0][2],'cloak');
+  assert.deepEqual(sync(),[]);
+  queen.championState=null;
+  assert.equal(sync()[0][2],null);
+  assert.deepEqual(sync(),[]);
+});
+
 test('private codes and public opponents stay separate, with cancellation and one guest per room', () => {
   const { ask } = arena();
   const room = ask(1, 'create');
@@ -251,6 +417,141 @@ test('early snapshots resume from the displayed positions of troops and projecti
   assert.equal(view.getEntity(troop.id).px, 2.5);
   assert.equal(view.projectiles[0].px, 2.5);
   assert.equal(view.getEntity(troop.id).x, 5);
+});
+
+test('Goblin Barrel moves every render frame through missing updates and lands on the spawn tick', () => {
+  const server = new World(), defender = new OnlineWorld();
+  server.players[0].hand[0] = 'seedpod';
+  assert.ok(server.playCard(0, 0, 5, -9));
+  const meta = { live: true, seq: 0, cursor: 1, events: [], localElixir: true, timedEffects: true };
+  let encoder, decoder, serial = 0;
+  const receive = () => {
+    const result = encodeUpdate(server, 1, meta, ++serial, encoder);
+    encoder = result.baseline;
+    const wire = JSON.parse(JSON.stringify(result.wire));
+    const { packet, baseline } = decodeUpdate(wire, decoder);
+    decoder = baseline;
+    defender.apply(packet.frame);
+    return wire;
+  };
+  receive();
+  const duration = server.pending[0].delay;
+  let last = duration;
+  for (let frame = 1; frame <= 72; frame++) {
+    defender.updateMovement(1 / 60);
+    const remaining = defender.drawPending[0].timeLeft;
+    assert.ok(remaining < last && last - remaining < .018, 'stutter at frame ' + frame);
+    last = remaining;
+    if (frame % 2 === 0) server.step();
+    // Stream at 15 Hz with a third of a second between two updates.
+    if (frame % 4 === 0 && (frame <= 12 || frame >= 32)) {
+      const wire = receive();
+      if (frame === 72) break;
+      assert.ok(!JSON.stringify(wire).includes('seedpod'), 'resent an unchanged barrel');
+      assert.ok(Math.abs(defender.pending[0].timeLeft - server.pending[0].timeLeft) < .001);
+      assert.equal(defender.drawPending[0].timeLeft, remaining);
+    }
+  }
+  assert.ok(last < .001);
+  assert.equal(defender.drawPending.length, 0);
+  assert.equal(defender.entities.filter(e => e.type === 'goblin').length, 3);
+});
+
+test('a late first barrel update still shows the throw from the tower before impact', () => {
+  const w = new World(), view = new OnlineWorld();
+  w.players[0].hand[0] = 'seedpod';
+  assert.ok(w.playCard(0, 0, 5, -9));
+  for (let i = 0; i < 15; i++) w.step();
+  view.apply(snapshot(w, 1));
+  assert.ok(Math.abs(view.pending[0].timeLeft - .7) < .001);
+  assert.equal(view.drawPending[0].timeLeft, 1.2);
+  for (let i = 0; i < 42; i++) {
+    const before = view.drawPending[0].timeLeft;
+    view.updateMovement(1 / 60);
+    const after = view.drawPending[0].timeLeft;
+    assert.ok(before > after && before - after < .03);
+    if (i % 2 === 1) w.step();
+    if (i % 6 === 5) view.apply(snapshot(w, 1));
+  }
+  assert.equal(view.drawPending.length, 0);
+  assert.equal(view.entities.filter(e => e.type === 'goblin').length, 3);
+});
+
+test('local throws launch immediately, survive stale frames and reconcile once, including Mirror', () => {
+  const server = new World(), view = new OnlineWorld();
+  const p = server.players[1];
+  p.aether = 10;
+  p.hand = ['seedpod', 'mirror', 'comet', 'scouts'];
+  const receive = ack => view.apply(structuredClone(snapshot(server, 1)), 1, ack);
+  receive();
+  const cast = (seq, index) => {
+    const move = view.canPlay(1, index, -4, 8);
+    assert.ok(move.ok);
+    view.previewFlight(seq, 1, move);
+    view.spend(1, { handIndex: index, card: move.card, cost: move.cost });
+  };
+  view.syncElixir({ team: 1, frame: snapshot(server, 1), seq: 0 }, [], false);
+  cast(1, 0);
+  view.updateMovement(.4);
+  const firstLeft = view.drawPending[0].timeLeft;
+  assert.ok(firstLeft > 0 && firstLeft < 1.2);
+  assert.equal(view.pending.length, 0);
+  cast(2, 1);
+  receive();
+  assert.equal(view.drawPending.length, 2);
+  assert.ok(server.playCard(1, 0, -4, 8));
+  receive({ seq: 1, accepted: true });
+  assert.equal(view.drawPending[0].timeLeft, firstLeft);
+  for (let i = 0; i < 6; i++) { server.step(); view.updateMovement(SIM_DT); }
+  const before = view.drawPending.map(p => p.timeLeft);
+  assert.ok(before[0] < before[1]);
+  assert.ok(server.playCard(1, 1, -4, 8));
+  receive({ seq: 2, accepted: true });
+  receive();
+  assert.deepEqual(view.drawPending.map(p => p.timeLeft), before);
+  for (let i = 0; i < 30; i++) { server.step(); view.updateMovement(SIM_DT); }
+  receive();
+  assert.equal(view.drawPending.length, 1);
+  assert.ok(view.drawPending[0].timeLeft > 0);
+  assert.equal(view.entities.filter(e => e.type === 'goblin').length, 3);
+  for (let i = 0; i < 6; i++) server.step();
+  receive();
+  assert.equal(view.drawPending.length, 0);
+  assert.equal(view.entities.filter(e => e.type === 'goblin').length, 6);
+});
+
+test('rejected and canceled casts clear every dependent flight preview', () => {
+  const server = new World(), view = new OnlineWorld();
+  const move = { deployment: CARD_BY_ID['goblin-barrel-evolution'], x: 4, z: -8 };
+  view.apply(snapshot(server, 0));
+  view.previewFlight(1, 0, move);
+  view.previewFlight(2, 0, move);
+  view.updateMovement(2);
+  assert.ok(view.drawPending.every(p => p.timeLeft > 0));
+  view.apply(snapshot(server, 0), 1, { seq: 1, accepted: false });
+  assert.equal(view.drawPending.length, 0);
+  view.previewFlight(3, 0, move);
+  view.apply({ ...snapshot(server, 0), phase: 'ended' });
+  assert.equal(view.drawPending.length, 0);
+});
+
+test('zone deadlines decode across multiple updates and legacy frames', () => {
+  const server = new World();
+  server.players[0].hand[0] = 'blight';
+  assert.ok(server.playCard(0, 0, 3, 4));
+  for (let i = 0; i < 12; i++) server.step();
+  const meta = { live: true, seq: 1, cursor: 1, events: [], timedEffects: true };
+  const first = encodeUpdate(server, 0, meta, 1);
+  const decoded = decodeUpdate(first.wire);
+  const initial = decoded.packet.frame.zones[0].timeLeft;
+  for (let i = 0; i < 12; i++) server.step();
+  const second = encodeUpdate(server, 0, meta, 2, first.baseline);
+  assert.ok(!JSON.stringify(second.wire).includes('blight'));
+  const current = decodeUpdate(second.wire, decoded.baseline).packet.frame.zones[0];
+  assert.ok(Math.abs(current.timeLeft - (initial - .4)) < .001);
+  assert.equal(decoded.packet.frame.zones[0].timeLeft, initial);
+  const legacy = encodeUpdate(server, 0, { ...meta, timedEffects: false }, 3);
+  assert.ok(Math.abs(decodeUpdate(legacy.wire).packet.frame.zones[0].timeLeft - current.timeLeft) < .001);
 });
 
 test('a walking troop keeps moving through jitter while its authoritative position updates immediately', () => {

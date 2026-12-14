@@ -6,8 +6,10 @@ import {
 } from '../config.js';
 import { UNITS, CARD_BY_ID, normalizeDeck, specialKind, cardFitsSlot } from '../data/cards.js';
 import { cardFormation } from '../data/formations.js';
-import { abilityList, activateAbility, updateExtra, beforeAttack, afterHit, extraDeath, damageMultiplier } from './collection-mechanics.js';
+import { abilityList, activateAbility, resolveChampionCast, finishGetaway, updateExtra, beforeAttack, afterHit, extraDeath, damageMultiplier } from './collection-mechanics.js';
 import { Rng } from './rng.js';
+import { newChaos, openRound, stepChoice } from './chaos.js';
+import { modifiedDeployment, modifiedUnit, followUps } from '../data/modifiers.js';
 import { RH, laneHalf, bridgeX, inBand, onLane, sideOf, segmentCrossesRift, angleDiff, wrapAngle } from './nav.js';
 import { resolveSpell, resolveStrike, resolveFuse, updateZones, updateRollers } from './spells.js';
 
@@ -28,10 +30,15 @@ const BX = ARENA.BRIDGE_X;
 const TWO_PI = Math.PI * 2;
 const EMPTY = Object.freeze([]);
 
+function isEvading(e) {
+  return e.state === 'getaway' || (e.state === 'dash' && e.def.pounce.groundDash);
+}
+
 function canHit(def, team, t) {
   if (!t.alive || t.team === team || t.invisibleUntil > 0) return false;
   if (def.targets === 'buildings') return t.kind !== 'unit';
-  if (def.targets === 'both') return !(def.lob && t.flying);
+  // Lob controls the projectile path. Skywatch can give a lobber air targeting.
+  if (def.targets === 'both') return true;
   return !t.flying;
 }
 
@@ -55,8 +62,11 @@ function mkStats() {
   return { damageDealt: 0, aetherSpent: 0, cardsPlayed: 0, unitsLost: 0, towerDamage: 0 };
 }
 
-export function cycleHand(p, handIndex, selected) {
-  if (selected.family !== 'mirror' && selected.rarity !== 'champion') p.lastCard = selected.id;
+export function cycleHand(p, handIndex, selected, cost = selected.cost) {
+  if (selected.family !== 'mirror' && selected.rarity !== 'champion') {
+    p.lastCard = selected.id;
+    p.lastCardCost = cost;
+  }
   if (selected.variant === 'evolution') {
     const count = p.cycles[selected.id] || 0;
     p.cycles[selected.id] = count >= selected.cycles ? 0 : count + 1;
@@ -72,6 +82,10 @@ export class World {
     const o = opts && typeof opts === 'object' ? opts : {};
     this.seed = Number.isFinite(o.seed) ? o.seed : 1;
     this.rng = new Rng(this.seed);
+    this.mode = o.mode === 'chaos' ? 'chaos' : 'normal';
+    if (this.mode === 'chaos') this.shownModifiers = [new Set(), new Set()];
+    this.botTeams = o.botTeams || [];
+    this.names = o.names;
 
     this.time = 0;
     this.tick = 0;
@@ -106,7 +120,8 @@ export class World {
       const deck = normalizeDeck(decks[team]);
       const order = this.rng.shuffle(deck.slice());
       return {
-        team, aether: MATCH.AETHER_START, deck, cycles: {}, lastCard: null,
+        team, aether: MATCH.AETHER_START, deck, cycles: {}, lastCard: null, lastCardCost: null,
+        ...(this.mode === 'chaos' && { chaos: newChaos() }),
         hand: order.slice(0, MATCH.HAND_SIZE), next: order[MATCH.HAND_SIZE], queue: order.slice(MATCH.HAND_SIZE + 1), stars: 0,
       };
     });
@@ -140,9 +155,13 @@ export class World {
   }
 
   abilities(team) { return abilityList(this, team); }
-  activateAbility(team, id) { return activateAbility(this, team, id); }
+  get choosing() { return this.mode === 'chaos' && this.players.some(p => p.chaos?.remaining); }
+  activateAbility(team, id) { return !this.choosing && activateAbility(this, team, id); }
   cardCost(team, card, boosted) {
-    if (card?.family === 'mirror') return Math.min(10, (CARD_BY_ID[this.players[team].lastCard]?.cost || 0) + 1);
+    if (card?.family === 'mirror') {
+      const p = this.players[team];
+      return Math.min(10, (p.lastCardCost ?? CARD_BY_ID[p.lastCard]?.cost ?? 0) + 1);
+    }
     if (card?.dualForm && (boosted ?? (this.players[team].aether >= card.dualForm.cost))) return card.dualForm.cost;
     return card?.cost || 0;
   }
@@ -169,8 +188,11 @@ export class World {
       }
       if (deployment.dualForm) {
         const form = deployment.dualForm;
-        deployment = {...deployment, unit: res.cost >= form.cost ? form.unit : form.ground};
+        const paid = card.family === 'mirror' ? player.lastCardCost ?? deployment.cost : res.cost;
+        deployment = { ...deployment, unit: paid === form.cost ? form.unit : form.ground };
       }
+      const tier = player.chaos?.upgrades[id];
+      if (tier) deployment = modifiedDeployment(deployment, id, tier);
       res.deployment = deployment;
       this._resolveDeployPoint(team, deployment, rx, rz, res);
     } else {
@@ -178,8 +200,9 @@ export class World {
       res.z = clamp(snap(rz), -HL, HL);
     }
     if (this.phase === 'ended') res.reason = 'ended';
+    else if (this.choosing) res.reason = 'choosing';
     else if (!card) res.reason = 'card';
-    else if (specialKind(card) !== 'regular' && !cardFitsSlot(id, player.deck.indexOf(id))) res.reason = 'slot';
+    else if (specialKind(card) !== 'regular' && !cardFitsSlot(id, player.deck.indexOf(id), player.deck)) res.reason = 'slot';
     else if (card.family === 'mirror' && !player.lastCard) res.reason = 'mirror';
     else if (checkElixir && player.aether + EPS < res.cost) res.reason = 'aether';
     res.ok = res.reason === null;
@@ -194,11 +217,20 @@ export class World {
     const p = this.players[team];
     const cost = res.cost;
     p.aether = Math.max(0, p.aether - cost);
-    cycleHand(p, handIndex, selected);
+    cycleHand(p, handIndex, selected, cost);
     const st = this.stats[team];
     st.aetherSpent += cost;
     st.cardsPlayed += 1;
+    for (const king of this.entities) {
+      if (!king.alive || king.team === team || !king.def.rageCards || king.championState === 'rage') continue;
+      king.rageCount = (king.rageCount || 0) + 1;
+      if (king.rageCount === king.def.rageCards) {
+        king.championState = 'rage';
+        this._emit({type:'kingRage',team:king.team,id:king.id,x:king.x,z:king.z});
+      }
+    }
     this._emit({ type: 'cardPlayed', team, cardId: card.id, handIndex, x: res.x, z: res.z });
+    if (card.mods) followUps(this, team, card, res.x, res.z);
 
     if (card.type === 'spell') {
       const s = card.spell;
@@ -215,14 +247,16 @@ export class World {
       const duration = def.tunnelSpeed > 0 ? d / def.tunnelSpeed : 0;
       this.pending.push({
         kind: 'tunnel', team, x: res.x, z: res.z, radius: def.radius, timeLeft: duration, cardId: card.id,
-        unit: card.unit, count: card.count, duration, fromX: from.x, fromZ: from.z,
+        unit: card.unit, count: card.count, duration, fromX: from.x, fromZ: from.z, _mods: card.mods,
       });
       this._emit({ type: 'tunnel', team, cardId: card.id, fromX: from.x, fromZ: from.z, toX: res.x, toZ: res.z, duration });
       return true;
     }
     const runCue = card.family === 'wall-breakers' ? { played: false } : null;
+    let escortId;
     for (const member of this.deploymentPositions(card, team, res.x, res.z)) {
-      const troop = this._spawnAt(member.unit, team, member.x, member.z, UNITS[member.unit].deployTime + member.delay, card.id);
+      const troop = this._spawnAt(member.unit, team, member.x, member.z, UNITS[member.unit].deployTime + member.delay, card.id, card.mods);
+      if (card.family === 'archer-queen') troop.escortId = (escortId ??= troop.id);
       if (runCue) troop.runCue = runCue;
     }
     return true;
@@ -247,6 +281,7 @@ export class World {
   step(dt = SIM_DT) {
     if (this.phase === 'ended') return;
     if (!(dt > 0) || !Number.isFinite(dt)) dt = SIM_DT;
+    if (this.choosing) { stepChoice(this, dt); return; }
     const E = this.entities;
 
     // 1. previous positions + structure list
@@ -255,6 +290,13 @@ export class World {
     for (let i = 0; i < E.length; i++) {
       const e = E[i];
       e.px = e.x; e.pz = e.z; e.py = e.y;
+      // Every attacker must see the cloak expire on the same tick, even towers
+      // or troops that were inserted in the entity list before the Queen.
+      if (e.cloakAbility && this.time + dt + T_EPS >= e.invisibleUntil) {
+        e.invisibleUntil = 0;
+        e.cloakAbility = null;
+        e.championState = null;
+      }
       if (e.kind !== 'unit') S.push(e);
     }
 
@@ -309,6 +351,7 @@ export class World {
 
     // 9. towers and match flow
     this._matchFlow();
+    if (this.mode === 'chaos') openRound(this);
   }
 
   // ───────────────────────────── internals: creation ─────────────────────────────
@@ -317,8 +360,8 @@ export class World {
 
   _emit(ev) { this._events.push(ev); }
 
-  _create(type, team, x, z, deployTime, cardId, slot) {
-    const def = UNITS[type];
+  _create(type, team, x, z, deployTime, cardId, slot, mods) {
+    const def = mods ? modifiedUnit(UNITS[type], mods) : UNITS[type];
     const y = def.flying ? ARENA.FLY_HEIGHT : 0;
     const dep = deployTime > 0 ? deployTime : 0;
     const e = {
@@ -434,13 +477,13 @@ export class World {
     return members;
   }
 
-  _spawnAt(type, team, x, z, deployTime, cardId) {
-    const e = this._create(type, team, x, z, deployTime, cardId, null);
+  _spawnAt(type, team, x, z, deployTime, cardId, mods) {
+    const e = this._create(type, team, x, z, deployTime, cardId, null, mods);
     this._emit({ type: 'spawn', id: e.id, entType: type, kind: e.kind, team, x: e.x, z: e.z });
     return e;
   }
 
-  _spawnGroup(type, team, x, z, count, deployTime, cardId) {
+  _spawnGroup(type, team, x, z, count, deployTime, cardId, mods) {
     const def = UNITS[type];
     if (!def) return [];
     const offs = formationOffsets(Math.max(1, count | 0));
@@ -448,7 +491,7 @@ export class World {
     const out = [];
     for (let i = 0; i < offs.length; i++) {
       const p = this._legalize(x + offs[i].x * sg, z + offs[i].z * sg, def.radius, def.flying, team);
-      out.push(this._spawnAt(type, team, p.x, p.z, deployTime, cardId));
+      out.push(this._spawnAt(type, team, p.x, p.z, deployTime, cardId, mods));
     }
     return out;
   }
@@ -464,9 +507,10 @@ export class World {
       const p = P[i];
       let keep = true;
       if (p.timeLeft <= T_EPS && this.phase !== 'ended') {
-        if (p.kind === 'tunnel') { this._spawnGroup(p.unit, p.team, p.x, p.z, p.count, 0.5, p.cardId); keep = false; }
+        if (p.kind === 'tunnel') { this._spawnGroup(p.unit, p.team, p.x, p.z, p.count, 0.5, p.cardId, p._mods); keep = false; }
         else if (p.kind === 'fuse') { resolveFuse(this, p); keep = false; }
         else if (p.kind === 'strike') { resolveStrike(this, p); keep = false; }
+        else if (p.kind === 'championCast') { resolveChampionCast(this, p); keep = false; }
         else keep = !resolveSpell(this, p);
       }
       if (keep) P[w++] = p;
@@ -481,7 +525,7 @@ export class World {
       this._hits.push(() => this._damage(v, amount, srcTeam, sourceType));
       return 0;
     }
-    if (!v.alive || !(amount > 0)) return 0;
+    if (!v.alive || isEvading(v) || !(amount > 0)) return 0;
     amount *= damageMultiplier(this, v);
     if (v.immortalUntil > this.time) amount = Math.min(amount, Math.max(0, v.hp - 1));
     if (!(amount > 0)) return 0;
@@ -542,33 +586,33 @@ export class World {
     v._rampTarget = 0;
     v.charged = false;
     v.chargeDist = 0;
-    if (v.state === 'dash') this._endDash(v);
+    if (v.state === 'dash' || v.state === 'dashCharge') this._endDash(v);
   }
 
   _freeze(v, s) {
     if (this._collectingHits) { this._hits.push(() => this._freeze(v, s)); return; }
-    if (!v.alive || !(s > 0)) return;
+    if (!v.alive || isEvading(v) || !(s > 0)) return;
     v.frozen = Math.max(v.frozen, s);
     this._disableNow(v);
   }
 
   _stun(v, s) {
     if (this._collectingHits) { this._hits.push(() => this._stun(v, s)); return; }
-    if (!v.alive || !(s > 0)) return;
+    if (!v.alive || isEvading(v) || !(s > 0)) return;
     v.stunned = Math.max(v.stunned, s);
     this._disableNow(v);
   }
 
   _slow(v, pct, dur) {
     if (this._collectingHits) { this._hits.push(() => this._slow(v, pct, dur)); return; }
-    if (!v.alive || !(dur > 0)) return;
+    if (!v.alive || isEvading(v) || !(dur > 0)) return;
     v.slowPct = Math.max(v.slowT > 0 ? v.slowPct : 0, clamp(pct, 0, 0.95));
     v.slowT = Math.max(v.slowT, dur);
   }
 
   _knockback(v, dx, dz, D, srcTeam) {
     if (this._collectingHits) { this._hits.push(() => this._knockback(v, dx, dz, D, srcTeam)); return; }
-    if (!v.alive || v.kind !== 'unit' || v.hop > 0 || !(D > 0)) return;
+    if (!v.alive || v.kind !== 'unit' || v.hop > 0 || isEvading(v) || !(D > 0)) return;
     let d = Math.sqrt(dx * dx + dz * dz);
     if (d < 1e-6) { dx = 0; dz = teamSign(v.team); d = 1; }
     const s = clamp(4 / Math.max(0.1, v.def.mass), 0.15, 1);
@@ -578,11 +622,12 @@ export class World {
     v.attackT = -1;
     v.chargeDist = 0;
     v.charged = false;
-    if (v.state === 'dash') this._endDash(v);
+    if (v.state === 'dash' || v.state === 'dashCharge') this._endDash(v);
   }
 
   _pull(e, cx, cz, amount) {
     if (this._collectingHits) { this._hits.push(() => this._pull(e, cx, cz, amount)); return; }
+    if (isEvading(e)) return;
     const dx = cx - e.x;
     const dz = cz - e.z;
     const d = Math.sqrt(dx * dx + dz * dz);
@@ -608,7 +653,7 @@ export class World {
       this._hits.push(() => this._hitOne(def, team, v, dmg, fromX, fromZ, sourceType));
       return;
     }
-    if (!v.alive) return;
+    if (!v.alive || isEvading(v)) return;
     const amount = Math.round(v.kind === 'tower' ? dmg * def.towerDmgMult : dmg);
     this._damage(v, amount, team, sourceType);
     this._onHit(v, def.onHit, fromX, fromZ, team);
@@ -648,7 +693,7 @@ export class World {
     if (def.heal) e._healT = def.heal.interval;
     if (def.generate) e._genT = def.generate.interval;
     if (def.landing) this._landing(e);
-    if (def.heal?.spawn) this._healPulse(e, def.heal.spawn);
+    if (def.heal?.spawn) this._healPulse(e, def.heal, def.heal.spawn);
   }
 
   _landing(e) {
@@ -677,6 +722,10 @@ export class World {
     if (e.slowT > 0) { e.slowT -= dt; if (e.slowT <= 0) { e.slowT = 0; e.slowPct = 0; } }
     if (e.hasteT > 0) { e.hasteT -= dt; if (e.hasteT <= 0) { e.hasteT = 0; e.hastePct = 0; } }
     e._pounceT += dt;
+    if (e.state === 'getaway') {
+      if (!e.invisibleUntil) finishGetaway(this, e);
+      return;
+    }
     if (e._ghostT > 0) {
       e._ghostT -= dt;
       if (e._ghostT < 3.7 && !this._touchingStruct(e, null, -0.02)) e._ghostT = 0;
@@ -701,7 +750,8 @@ export class World {
     }
     if (e.kind === 'tower' && !e.active) return;
 
-    const rate = (e.slowT > 0 ? 1 - e.slowPct : 1) * (e.hasteT > 0 ? 1 + e.hastePct : 1);
+    const boost = e.championState === 'rage' ? def.kingBoost : 0;
+    const rate = (e.slowT > 0 ? 1 - e.slowPct : 1) * (1 + Math.max(boost, e.hasteT > 0 ? e.hastePct : 0));
 
     if (def.spawn && (!def.spawn.below || e.hp/e.maxHp <= def.spawn.below) && (!def.spawn.enemyRange || this.entities.some(v => v.alive && v.team !== e.team && Math.hypot(v.x - e.x, v.z - e.z) - v.radius <= def.spawn.enemyRange))) {
       e._spawnT -= dt;
@@ -747,14 +797,13 @@ export class World {
     }
   }
 
-  _healPulse(e, amount = e.def.heal.amount) {
-    const h = e.def.heal;
+  _healPulse(e, h = e.def.heal, amount = h.amount) {
     const E = this.entities;
     const r2 = h.radius * h.radius;
     let healed = 0;
     for (let i = 0; i < E.length; i++) {
       const a = E[i];
-      if ((!e.def.heal.onAttack && a === e) || !a.alive || a.team !== e.team || a.kind !== 'unit') continue;
+      if ((!h.onAttack && a === e) || !a.alive || a.team !== e.team || a.kind !== 'unit') continue;
       const dx = a.x - e.x;
       const dz = a.z - e.z;
       if (dx * dx + dz * dz > r2) continue;
@@ -774,14 +823,14 @@ export class World {
     e.facing = wrapAngle(e.facing + (d > m ? m : d < -m ? -m : d));
   }
 
-  _nearest(e, def, unitsOnly, maxReach) {
+  _nearest(e, def, unitsOnly, maxReach, exclude = null) {
     const E = this.entities;
     let best = null;
     let bd = Infinity;
     const minR = def.minRange - EPS;
     for (let i = 0; i < E.length; i++) {
       const c = E[i];
-      if (unitsOnly && c.kind !== 'unit') continue;
+      if (c === exclude || (unitsOnly && c.kind !== 'unit')) continue;
       if (!canHit(def, e.team, c)) continue;
       const r = reach(e, c);
       if (r > maxReach || r < minR) continue;
@@ -796,7 +845,8 @@ export class World {
       if (e.state !== 'idle') this._setState(e, 'idle');
       return;
     }
-    e.cooldown = Math.max(0, e.cooldown - dt * rate);
+    // A beam advances its own cooldown while locked on a target.
+    if (!def.ramp) e.cooldown = Math.max(0, e.cooldown - dt * rate);
     let t = e.targetId ? this._map.get(e.targetId) : undefined;
     if (t) {
       if (!canHit(def, e.team, t)) t = undefined;
@@ -810,13 +860,15 @@ export class World {
     if (!t) {
       e.targetId = 0;
       e.attackT = -1;
+      if (def.ramp) this._resetBeam(e);
       if (e.state !== 'idle') this._setState(e, 'idle');
       return;
     }
     if (t.id !== e.targetId) { e.targetId = t.id; e.attackT = -1; }
     this._turn(e, t.x - e.x, t.z - e.z, dt);
     this._setState(e, 'attack');
-    this._swing(e, t, dt, rate);
+    if (def.ramp) this._beam(e, t, dt, rate);
+    else this._swing(e, t, dt, rate);
   }
 
   _swing(e, t, dt, rate) {
@@ -843,7 +895,15 @@ export class World {
     if (extra.handled) return;
     const dmg = extra.damage;
     if (def.heal?.onAttack) this._healPulse(e);
-    if (def.projectile && !instant) { this._shoot(e, t, dmg); return; }
+    if (def.attackHeal) this._healPulse(e, def.attackHeal);
+    if (def.projectile && !instant) {
+      this._shoot(e, t, dmg);
+      if (def.chaosFork) {
+        const other = this._nearest(e, def, false, def.range, t);
+        if (other) this._shoot(e, other, dmg);
+      }
+      return;
+    }
     if (def.kamikaze) {
       if (def.chain) this._chainHit(e, t, dmg);
       else if (def.splash > 0) this._areaHit(def, e.team, t.x, t.z, def.splash, dmg, e.x, e.z, e.type);
@@ -963,8 +1023,9 @@ export class World {
     if (e.attackT >= 0) e.attackT = -1;
   }
 
-  _unitTarget(e) {
+  _unitTarget(e, range) {
     const def = e.def;
+    const sight = def.sniper ? Math.max(def.sight, range) : def.sight;
     const taunt=this._map.get(e.tauntId);
     if(e.tauntUntil>this.time&&taunt?.alive){e.targetId=taunt.id;return taunt;}
     let cur = e.targetId ? this._map.get(e.targetId) : undefined;
@@ -973,22 +1034,22 @@ export class World {
     if (def.targets === 'buildings') {
       if (cur) {
         const r = reach(e, cur);
-        if ((r <= def.range + EPS && r >= def.minRange - EPS) || (e.attackT >= 0 && r <= def.range * 1.15)) next = cur;
+        if ((r <= range + EPS && r >= def.minRange - EPS) || (e.attackT >= 0 && r <= range * 1.15)) next = cur;
       }
       if (!next) next = this._nearest(e, def, false, Infinity);
     } else {
       if (cur) {
         const r = reach(e, cur);
-        if (r <= def.sight * 1.25) {
+        if (r <= sight * 1.25) {
           next = cur;
-          const engaged = e.attackT >= 0 || e.beam || (r <= def.range + EPS && r >= def.minRange - EPS);
+          const engaged = e.attackT >= 0 || e.beam || (r <= range + EPS && r >= def.minRange - EPS);
           if (cur.kind !== 'unit' && !engaged) {
-            const u = this._nearest(e, def, true, def.sight);
+            const u = this._nearest(e, def, true, sight);
             if (u) next = u;
           }
         }
       }
-      if (!next) next = this._nearest(e, def, false, def.sight);
+      if (!next) next = this._nearest(e, def, false, sight);
     }
     const id = next ? next.id : 0;
     if (id !== e.targetId) {
@@ -1002,9 +1063,25 @@ export class World {
     const def = e.def;
     if (e.hop > 0) { this._advanceHop(e, dt); return; }
     if (e.state === 'dash') { this._advanceDash(e, dt); return; }
-    if (!def.ramp) e.cooldown = Math.max(0, e.cooldown - dt * rate);
+    if (e.state === 'dashCharge') {
+      // Once locked, a target that walks closer still gets hit. A lost target
+      // cancels the charge instead of transferring it to another troop.
+      const t = this._map.get(e.targetId);
+      if (!t || !canHit(def, e.team, t) || reach(e, t) > def.pounce.max + EPS) {
+        this._endDash(e);
+        return;
+      }
+      this._turn(e, t.x - e.x, t.z - e.z, dt);
+      if (e.stateTime + EPS >= def.pounce.windup) this._startDash(e, t, reach(e, t));
+      return;
+    }
+    // Cloaking Capes accelerates the attack clock but slows walking.
+    const attackRate = e.cloakAbility ? rate * (1 + e.cloakAbility.attackBoost) : rate;
+    if (!def.ramp) e.cooldown = Math.max(0, e.cooldown - dt * attackRate);
 
-    const t = def.dmg > 0 && def.range > 0 ? this._unitTarget(e) : null;
+    // Opening sniper shots need the same reach for acquisition, windup and fire.
+    const range = def.sniper && (e.attacks || 0) < def.sniper.shots ? def.sniper.range : def.range;
+    const t = def.dmg > 0 && range > 0 ? this._unitTarget(e, range) : null;
     if (!t) {
       e.targetId = 0;
       e.attackT = -1;
@@ -1014,16 +1091,16 @@ export class World {
     }
     const r = reach(e, t);
     if (!def.ramp && e.attackT >= 0) {
-      if (r <= def.range * 1.15 + EPS) {
+      if (r <= range * 1.15 + EPS) {
         this._setState(e, 'attack');
         this._turn(e, t.x - e.x, t.z - e.z, dt);
-        this._swing(e, t, dt, rate);
+        this._swing(e, t, dt, attackRate);
         return;
       }
       e.attackT = -1;
     }
     const keep = def.ramp && (e.beam || e.attackT >= 0) && e._rampTarget === t.id ? 1.15 : 1;
-    const inRange = r <= def.range * keep + EPS && r >= def.minRange - EPS;
+    const inRange = r <= range * keep + EPS && r >= def.minRange - EPS;
     if (inRange) {
       if (e.charged && def.charge) {
         e.charged = false;
@@ -1038,8 +1115,8 @@ export class World {
       }
       this._setState(e, 'attack');
       this._turn(e, t.x - e.x, t.z - e.z, dt);
-      if (def.ramp) this._beam(e, t, dt, rate);
-      else this._swing(e, t, dt, rate);
+      if (def.ramp) this._beam(e, t, dt, attackRate);
+      else this._swing(e, t, dt, attackRate);
       return;
     }
     if (def.ramp) this._resetBeam(e);
@@ -1061,18 +1138,35 @@ export class World {
 
   _tryPounce(e, t, r) {
     const pc = e.def.pounce;
-    if (e._pounceT < POUNCE_REST || r < pc.min || r > pc.max) return false;
-    if (!e.flying && segmentCrossesRift(e.x, e.z, t.x, t.z)) return false;
+    if (r < pc.min - EPS || r > pc.max + EPS) return false;
+    if (!pc.groundDash && !e.flying && segmentCrossesRift(e.x, e.z, t.x, t.z)) return false;
+    if (pc.windup) {
+      if (e._kbT > 0) return false;
+      this._setState(e, 'dashCharge');
+    } else {
+      if (e._pounceT < POUNCE_REST) return false;
+      this._startDash(e, t, r);
+    }
+    return true;
+  }
+
+  _startDash(e, t, r) {
     this._setState(e, 'dash');
     e._pounceT = 0;
     e._dashT = 0;
     e._dash0 = r;
     e.attackT = -1;
     this._emit({ type: 'pounce', id: e.id, targetId: t.id });
-    return true;
   }
 
-  _endDash(e) {
+  _endDash(e, target) {
+    if (e.def.pounce.groundDash && inRift(e.x, e.z)) {
+      // A moving target can disappear mid-crossing. Always finish on dry ground.
+      const z = target ? Math.sign(target.z) * RH : e.z;
+      const p = this._legalize(e.x, z, e.radius, false, e.team);
+      e.x = p.x;
+      e.z = p.z;
+    }
     e.y = baseY(e);
     e.state = 'idle';
     e.stateTime = 0;
@@ -1086,10 +1180,10 @@ export class World {
     if (!t || !canHit(def, e.team, t) || e._dashT > MAX_DASH_TIME) { this._endDash(e); return; }
     const r = reach(e, t);
     if (r <= def.range + EPS) {
-      this._endDash(e);
+      this._endDash(e, t);
       this._setState(e, 'attack');
       e.attackT = -1;
-      e.cooldown = def.hitSpeed;
+      e.cooldown = pc.groundDash ? Math.max(0, def.hitSpeed - def.windup) : def.hitSpeed;
       this._blows.push({ attacker: e, target: t, mult: pc.dmgMult, instant: true });
       return;
     }
@@ -1106,9 +1200,11 @@ export class World {
     const mx = e.x - ox;
     const mz = e.z - oz;
     if (mx * mx + mz * mz < step * step * 0.09) { this._endDash(e); return; }
-    const span = Math.max(0.05, e._dash0 - def.range);
-    const p = clamp(1 - (dist(e, t) - t.radius - def.range) / span, 0, 1);
-    e.y = baseY(e) + POUNCE_PEAK * Math.sin(Math.PI * p);
+    if (!pc.groundDash) {
+      const span = Math.max(0.05, e._dash0 - def.range);
+      const p = clamp(1 - (dist(e, t) - t.radius - def.range) / span, 0, 1);
+      e.y = baseY(e) + POUNCE_PEAK * Math.sin(Math.PI * p);
+    }
     this._turn(e, dx, dz, dt);
   }
 
@@ -1262,6 +1358,7 @@ export class World {
 
   _moveTo(e, gx, gz, goal, dt, rate) {
     const def = e.def;
+    if (e.cloakAbility) rate *= 1 - e.cloakAbility.slow;
     const speed = def.speed * rate * (e.charged && def.charge ? def.charge.speedMult : 1);
     if (!(speed > 0)) { this._setState(e, 'idle'); return; }
     const wp = this._route(e, gx, gz);
@@ -1360,7 +1457,7 @@ export class World {
         e.x = s.x + (dx / d) * min;
         e.z = s.z + (dz / d) * min;
       }
-      this._riftFix(e, ox, oz);
+      if (e.state !== 'dash' || !e.def.pounce.groundDash) this._riftFix(e, ox, oz);
     }
     const hx = HW - r;
     const hz = HL - r;
@@ -1389,13 +1486,13 @@ export class World {
     }
     for (let i = 0; i < n; i++) {
       const a = E[i];
-      if (!a.alive || a.kind !== 'unit' || a.hop > 0 || a.state === 'dash') continue;
+      if (!a.alive || a.kind !== 'unit' || a.hop > 0 || a.state === 'dash' || a.state === 'getaway') continue;
       const ra = a.radius;
       const fa = a.flying;
       const ma = Math.max(0.1, a.def.mass) * (a.attackT >= 0 || a.beam ? 4 : 1);
       for (let j = i + 1; j < n; j++) {
         const b = E[j];
-        if (!b.alive || b.kind !== 'unit' || b.flying !== fa || b.hop > 0 || b.state === 'dash') continue;
+        if (!b.alive || b.kind !== 'unit' || b.flying !== fa || b.hop > 0 || b.state === 'dash' || b.state === 'getaway') continue;
         let dx = b.x - a.x;
         let dz = b.z - a.z;
         const min = ra + b.radius;
@@ -1508,7 +1605,15 @@ export class World {
       this._areaHit(def, p.team, p.tx, p.tz, Math.max(p.splash, 0.3), p._dmg, p.sx, p.sz, p.sourceType);
     } else {
       const t = this._map.get(p.targetId);
-      if (t && t.alive && t.team !== p.team) this._hitOne(def, p.team, t, p._dmg, p.sx, p.sz, p.sourceType);
+      if (t && t.alive && t.team !== p.team) {
+        if (def.chain) {
+          // Keep the launch position and buffs even if the shooter moved or died.
+          // _chainHit handles the primary hit and all impact events as well.
+          this._chainHit({ def, team: p.team, type: p.sourceType, x: p.sx, y: p.sy - def.muzzle, z: p.sz }, t, p._dmg);
+          return;
+        }
+        this._hitOne(def, p.team, t, p._dmg, p.sx, p.sz, p.sourceType);
+      }
     }
     this._emit({
       type: 'impact', team: p.team, sourceType: p.sourceType, projKind: p.kind, attackFx: def.attackFx,
@@ -1536,6 +1641,9 @@ export class World {
       e.speedNow = 0;
       this._emit({ type: 'death', id: e.id, entType: e.type, kind: e.kind, team: e.team, x: e.x, y: e.y, z: e.z, radius: e.radius });
       extraDeath(this, e);
+      if (def.chaosHatch) this._spawnGroup(def.chaosHatch.type, e.team, e.x, e.z, def.chaosHatch.count, .4, e.cardId);
+      if (def.chaosDeath) this.pending.push({ kind: def.chaosDeath.kind, team: e.team, x: e.x, z: e.z,
+        cardId: e.cardId, spell: def.chaosDeath, wave: 0, timeLeft: 0 });
       if (e.kind === 'unit') this.stats[e.team].unitsLost += 1;
       if (e.kind === 'tower') this._fallen.push(e);
       if (def.deathSpawn && def.deathSpawn.count > 0) {

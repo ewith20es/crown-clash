@@ -1,6 +1,10 @@
-# Full collection update — 2026-11-17
+# Full collection update — 2026-12-11
 
-The collection contains 123 base cards, 45 Evolutions, 18 Heroes and four separately selected tower troops. Each eight-card deck holds one card per family. Slot 1 accepts Evolutions, slot 2 accepts Heroes and Champions, and the Wild slot accepts either kind. Regular cards fit anywhere. Older decks migrate when loaded. Extra special forms revert to their base card when available, and excess Champions are replaced by unused starter cards.
+The collection contains 124 base cards, 46 Evolutions, 18 Heroes and four separately selected tower troops. Each eight-card deck holds one card per family. Slot 1 normally accepts Evolutions, slot 2 accepts Heroes and Champions, and the Wild slot accepts either kind. Regular cards fit anywhere. Older decks migrate when loaded. Extra special forms revert to their base card when available, and excess Champions are replaced by unused starter cards.
+
+[Supercell’s December release](https://support.supercell.com/clash-royale/en/articles/whats-new-december-2026.html) describes the King’s four-card rage trigger and air/ground grab, the Queen’s one-cycle escort and their shared cloak. The evolved Queen consumes both Hero and Evolution capacity. [RoyaleAPI’s slot explanation](https://royaleapi.com/blog/archer-queen-evolution-december-2026) puts her in slot 3, moves Wild to slot 2 and makes slot 1 regular. Normal Queen saves keep their original form.
+
+[King](https://www.royaletools.com/cards/barbarian-king) and [Queen](https://www.royaletools.com/cards/archer-queen) level-11 values, cast times and single-use limits come from RoyaleTools. The [RoyaleAPI King breakdown](https://royaleapi.com/blog/barbarian-king-december-2026) describes a two-second pull centered two tiles forward, with a 5.5-tile pull and two-tile strike. Crown Clash uses a 0.5-second initial stun, four tiles per second of pull and a 1.25-tile offset on each side of the Queen for her escort. These are local tuning choices.
 
 The collection shows one card per family. Its filters find every family with the selected form. Dropping a card equips the form supported by its slot, and the Wild slot saves the player's Evo or Hero choice. Hero and Champion abilities appear above the hand after deployment. Each Evolution tracks its own cycle. Mirror and Spirit Empress show their current cost in the hand.
 

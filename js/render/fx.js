@@ -636,6 +636,18 @@ export class Fx {
         if (e) this.puff(e.x, 0, e.z, 6, 0.4, 0.8, 0.6, 0.35, COL.dust, 0.5);
         break;
       }
+      case 'getaway':
+        this.puff(ev.x, .5, ev.z, 14, .75, 1.4, .8, .65, COL.mist, .8);
+        this.shockwave(ev.x, ev.z, 1.45, tg, .38, .12);
+        break;
+      case 'grab':
+      case 'kingRage':
+      case 'cloak': {
+        const color = ev.type === 'cloak' ? COL.violet : ev.type === 'kingRage' ? COL.pink : COL.warm;
+        this.shockwave(ev.x, ev.z, ev.radius || 2, color, .7, .15);
+        this.burst(ev.x, 1, ev.z, 16, 3, 1.5, .55, .2, color, 0, 3);
+        break;
+      }
       case 'landing':
         this.glow(ev.x, 0.4, ev.z, 0, 0, 0, 0.3, ev.radius * 1.2, ev.radius * 1.8, COL.warm, 0.9);
         this.shockwave(ev.x, ev.z, ev.radius * 1.2, COL.warm, 0.6, 0.16);
@@ -886,7 +898,7 @@ export class Fx {
       this.syncEntities(world, alpha, time, dt);
       this.syncZones(world, time, dt);
       this.syncRollers(world, alpha, time, dt);
-      this.syncPending(world, time, dt);
+      this.syncPending(world, time, dt, alpha);
     } catch (err) {
       if (!this.warnedSync) { this.warnedSync = true; console.warn('[fx] sync failed', err); }
     }
@@ -961,11 +973,20 @@ export class Fx {
     const ents = world.entities;
     for (let i = 0; i < ents.length; i++) {
       const e = ents[i];
+      if (e.state === 'getaway') continue;
       const unit = e.kind === 'unit';
       const vs = unit ? UNIT_VISUAL_SCALE : 1;
       const x = e.drawX ?? e.px + (e.x - e.px) * alpha, y = e.drawY ?? e.py + (e.y - e.py) * alpha, z = e.drawZ ?? e.pz + (e.z - e.pz) * alpha;
       const h = (e.def.height || 1.4) * vs;
       const r = (e.radius || 0.5) * vs;
+      if (e.championState) {
+        const color = e.championState === 'cloak' ? COL.violet : COL.pink;
+        this.decal(this.dF, x, z, r*1.5, r*1.5, 0, color, .75, D_DASH, .08, .15, time);
+        if (Math.random() < dt * 10 * this.q) {
+          const a = time * 8 + e.id;
+          this.glow(x + Math.sin(a)*r, y+.15, z + Math.cos(a)*r, 0, h, 0, .75, .16, .03, color, .9);
+        }
+      }
 
       if (e.frozen > 0) {
         if (e.kind !== 'tower' && this.iceN < ICE_CAP) {
@@ -996,7 +1017,12 @@ export class Fx {
       if (e.hasteT > 0 && Math.random() < dt * 14 * this.q) {
         this.glow(x + rand(-r, r), y + rand(0.1, h * 0.8), z + rand(-r, r), 0, rand(0.8, 1.6), 0, 0.5, 0.11, 0.02, COL.gold, 1);
       }
-      if (e.charged) {
+      if (e.state === 'dashCharge') {
+        const progress = Math.min(1, e.stateTime / e.def.pounce.windup);
+        const radius = r * (2 - progress);
+        this.decal(this.dF, x, z, radius, radius, 0, TEAM_GLOW[e.team], .5 + .5 * progress, D_DASH, .1, .15, time);
+      }
+      if (e.charged || (e.state === 'dash' && e.def.pounce.groundDash)) {
         const tg = TEAM_GLOW[e.team === 1 ? 1 : 0];
         this.glow(x + rand(-r, r) * 0.6, y + rand(0.2, h * 0.7), z + rand(-r, r) * 0.6, -Math.sin(e.facing) * 2.5, 0, -Math.cos(e.facing) * 2.5,
           0.25, 0.16, 0.03, tg, 1);
@@ -1031,6 +1057,13 @@ export class Fx {
       const fade = Math.min(1, zn.timeLeft / 0.4, (zn.duration - zn.timeLeft) / 0.2 + 0.2);
       const c = this.zoneColor(zn.kind, zn.team);
       switch (zn.kind) {
+        case 'gauntlet': {
+          const inner = 2, sweep = inner + (r - inner) * ((life * 3) % 1);
+          this.decal(this.dF, zn.x, zn.z, r, r, 0, COL.warm, .6*fade, D_SWIRL, .04, 0, time*1.5);
+          this.decal(this.dF, zn.x, zn.z, sweep, sweep, 0, COL.warm, .8*fade, D_DASH, .06, .11, -time);
+          this.decal(this.dF, zn.x, zn.z, inner, inner, 0, COL.fire, .9, D_RING, .09, .14);
+          break;
+        }
         case 'overclock':
           this.decal(this.dF, zn.x, zn.z, r, r, 0, c, 0.65 * fade, D_DASH, 0.06, 0.18, time * 0.15);
           if (Math.random() < dt * 40 * this.q) {
@@ -1095,12 +1128,26 @@ export class Fx {
     }
   }
 
-  syncPending(world, time, dt) {
-    const list = world.pending;
+  syncPending(world, time, dt, alpha = 1) {
+    const list = world.drawPending ?? world.pending;
     for (let i = 0; i < list.length; i++) {
       const p = list[i];
       const tg = TEAM_GLOW[p.team === 1 ? 1 : 0];
       switch (p.kind) {
+        case 'championCast': {
+          // Casts track a moving caster until resolution, so they have no fixed x/z.
+          const caster = world.getEntity(p.targetId);
+          if (!caster?.alive) break;
+          const skill = caster.def.ability;
+          const x = caster.drawX ?? caster.px + (caster.x - caster.px) * alpha;
+          const z = caster.drawZ ?? caster.pz + (caster.z - caster.pz) * alpha;
+          const centerZ = z - teamSign(caster.team) * (skill.offset ?? 0);
+          const radius = skill.radius ?? 1.5;
+          const progress = 1 - Math.max(0, Math.min(1, p.timeLeft / p.duration));
+          this.decal(this.dF, x, centerZ, radius, radius, 0, tg, 0.45 + 0.35 * progress,
+            D_DASH, 0.05, 0.08 + 0.2 * progress, time * 0.1);
+          break;
+        }
         case 'iceBlast': {
           const target = world.getEntity(p.targetId);
           if (target?.alive) this.head(target.x, target.y + target.def.height, target.z, .45, COL.ice, .8);
@@ -1154,7 +1201,7 @@ export class Fx {
             const c = towerPosition(p.team, 'citadel');
             const z = c.z + (p.z - c.z) * prog;
             const y = 4.5 * (1 - prog) + .8 + 17 * prog * (1 - prog);
-            const count = p.spell?.evolution === 'goblin-barrel' ? 2 : 1;
+            const count = p.cardId === 'goblin-barrel-evolution' ? 2 : 1;
             for (let j = 0; j < count; j++) {
               const targetX = j === 0 ? p.x : -p.x;
               const x = c.x + (targetX - c.x) * prog;

@@ -8,15 +8,31 @@ Requires Node.js. The game includes its graphics library and artwork. No install
 
 Double-click **Play Crown Clash.cmd**, or run `npm start` from this folder and open the printed local URL. ES modules require HTTP; opening index.html directly does not work.
 
-Pick eight of the 123 cards in **Deck**. Drag from the collection into a highlighted slot, or drag two deck cards over each other to swap. On a touchscreen, hold a collection card to lift it. Slot 1 equips an available Evolution, slot 2 equips a Hero or Champion, and slot 3 is Wild. When a Wild card has both forms, use the **Evo / Hero** switch. The deck, Wild choice, tower troop, settings and record save locally.
+Confirm a username each time the game opens. Your browser remembers it for the next visit. The lobby, battle and results show this name to other players.
+
+Choose **Normal Mode** or **Chaos Mode** and press **Battle** to play a bot. In Chaos, open a card's details and expand **Chaos modifiers** to preview its three possible effects. Each modifier applies to future plays of that card for this match, including both regular and evolved deployments. Tap the small portraits during battle to review active effects.
+
+Both players pause for up to seven seconds. Choose one of two offers or take the left one automatically. Each offer independently rolls a rarity, then selects an eligible card in your deck. A card can appear on both sides with different effects. An exact offer never repeats and a picked card leaves the pool. In round four your first pick also becomes Legendary, combining all three effects.
+
+| Time remaining | Common | Rare | Epic |
+| --- | ---: | ---: | ---: |
+| 2:56 | 90% | 10% | 0% |
+| 2:11 | 20% | 80% | 0% |
+| 1:26 | 0% | 50% | 50% |
+| 0:26 | 0% | 20% | 80% |
+| 0:56 in overtime | 0% | 0% | 100% |
+
+These settings adapt [observed pick timings and odds](https://trophycoach.com/tools/chaos-modifiers) to the full collection and one-minute overtime. The [two-choice rule](https://supercell.com/en/games/clashroyale/blog/release-notes/march-update-2026/) and [Legendary promotion](https://supercell.com/en/games/clashroyale/blog/release-notes/new-season-fight-the-holiday-spirit/) follow Supercell's published descriptions. The effects and balance are specific to this game.
+
+Pick eight cards in **Deck**. Drag from the collection into a highlighted slot, or drag two deck cards over each other to swap. On a touchscreen, hold a collection card to lift it. Slot 1 equips an available Evolution, slot 2 equips a Hero or Champion, and slot 3 is Wild. When a Wild card has both forms, use the **Evo / Hero** switch. The deck, Wild choice, tower troop, settings and record save locally.
 
 Tap a card and then a tile, or drag it into place. The outlined square marks the deployment tile and the preview shows each swarm member's starting position. Tap a card or press 1–4 to select it. It stays selected until you deploy it or choose another card. Esc cancels a drag. An Evolution's hand badge counts regular plays until the next deployment evolves. Deploy a Hero or Champion to reveal its ability button above the hand. Destroying a Princess Tower opens its lane's forward deployment pocket. The King Tower awards three crowns.
 
-Choose **Easy**, **Normal**, **Hard**, **Expert** or **Master** under **Rival** before battle. Hard and above can rush the opposite bridge when you spend heavily in one lane. Expert saves elixir when a Princess Tower can handle a lone attacker and sends tanks ahead of surviving ranged defenders. Master also looks for spells that hit a defender and tower together and can combine two spells to finish a tower. Every difficulty uses the same card costs, tower stats and elixir regeneration.
+Choose **Easy**, **Normal**, **Hard**, **Expert** or **Master** under **Bot** before battle. Hard and above can rush the opposite bridge when you spend heavily in one lane. Expert saves elixir when a Princess Tower can handle a lone attacker and sends tanks ahead of surviving ranged defenders. Master also looks for spells that hit a defender and tower together and can combine two spells to finish a tower. Every difficulty uses the same card costs, tower stats and elixir regeneration.
 
 ### Neural rival and learning
 
-Choose **Rival → Neural** to play the trained opponent. It scores legal card placements and waiting, alongside tactical suggestions from Master. Its starting weights come from imitation, self-play, and matches against Master. In **Settings → Learn from my matches**, players can see how many results contributed and turn learning on or off.
+Choose **Bot → Neural** to play the trained opponent. It scores legal card placements and waiting, alongside tactical suggestions from Master. Its starting weights come from imitation, self-play, and matches against Master. In **Settings → Learn from my matches**, players can see how many results contributed and turn learning on or off.
 
 Human wins and losses on any solo difficulty and in multiplayer update the model after at least three accepted card plays. Draws, autoplay, surrenders and disconnects are skipped. The next battle uses the updated weights. A shared update contains 12 rounded numbers, the model version, a match-specific random ID and a timestamp. Names, room codes and replays are excluded.
 
@@ -30,7 +46,9 @@ Run `node tools/train-rival.mjs evaluate` to benchmark the shipped weights again
 
 ## Multiplayer
 
-Both players open the same game address and select **Multiplayer**. Choose **Create private room** and share the six-character code, or enter a friend's code under **Join a friend**. Choose **Find a match** to pair with the next available player who also chose it. Both sides play with their saved deck and tower troop. Each player sees their own towers at the bottom of the arena.
+Open **Multiplayer** to appear in both mode lists. Use **Available for** to limit your listing to one mode. Press **Play** beside another player's name in the desired mode to begin immediately. Closing the lobby removes your listing.
+
+Under **Quick match & private rooms**, pick a mode and choose **Find a match** to queue for that mode, or **Create room** to get a private six-character code. Enter a friend's code under **Join a friend** to play the host's mode. Both sides play with their saved deck and tower troop. Each player sees their own towers at the bottom of the arena.
 
 For a local test, open the printed URL in two tabs. Rooms and the public queue live in memory on one server. Restarting that server clears them. If a player's connection drops, keeping the tab open allows the match to resume. After 45 seconds without contact, the absent player forfeits.
 
@@ -51,11 +69,12 @@ For MCPS Wi-Fi, both the Pages site and the chosen match service must be permitt
 
 - Desktop's physics, bridge navigation, collisions, mass/pushing, AI, abilities, card cycling, elixir and match rules.
 - A royal arena lobby with a battle deck preview, eight-card deck builder, card details, filters, cost sorting, difficulty, settings and results.
-- **186 deck cards: 123 regular cards (including 8 Champions), 45 Evolutions and 18 Heroes**, plus **4 tower troops** selected separately. Search by name and filter Evolutions, Heroes or Champions.
+- **188 deck forms** across 124 base cards (including 9 Champions), 46 Evolutions and 18 Heroes, plus **4 tower troops** selected separately. Search by name and filter Evolutions, Heroes or Champions.
+- Put Archer Queen in slot 3 and choose **Evo**. Slot 1 becomes regular and slot 2 becomes Wild, so Barbarian King can join her there. Choose **Base** to restore the usual slot layout.
 - Level 11 health, shields, attack damage and special damage, including spells, spawned units, Princess Towers and King Towers. The deck builder displays the same values used in battle. See [the sourced stat snapshot](LEVEL11-STATS.md).
 - The starter deck is Knight, Archers, Giant, Musketeer, Mini P.E.K.K.A, Skeleton Army, Fireball and Arrows. Stable internal Desktop IDs preserve saved decks.
 - Crown Clash arena illustration and menu character art, animated royal troop and castle models, blue/red teams, crowns and purple elixir.
-- **Actual Clash Royale portraits throughout the collection**, bundled locally from RoyaleAPI and used in every card view. Startup preloads the PNGs instead of generating replacement portraits.
+- Card portraits load locally. The King and evolved Queen use the bundled Barbarian, Queen and Archer art with custom decorations.
 - Nine AI opponent decks, including three new opponents using the added cards.
 
 This is a fan game. Health and damage use the referenced level 11 snapshot; the Desktop engine still determines navigation, collisions, targeting, timing and many ability details. It does not reproduce the complete live game's mechanics. In particular, Tesla hiding, Bandit dash immunity, some projectile timings, hitboxes and match overtime differ. Heroes and Champions have ability buttons, and selected Evolutions cycle through regular deployments before evolving. Special mechanics are adaptations; see [collection notes](COLLECTION-NOTES.md), including the pending Mirror Evolution data and shared artwork for 14 variants.

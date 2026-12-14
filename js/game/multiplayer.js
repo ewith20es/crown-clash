@@ -3,8 +3,10 @@ import { multiplayerServer } from '../../multiplayer-config.js';
 
 const unavailable = 'Could not reach the multiplayer server. Check your connection and try again.';
 const MATCH_UPDATE_MS = 100;
+const local = ['127.0.0.1', 'localhost', '[::1]'].includes(globalThis.location?.hostname);
 
 function endpoint() {
+  if (local) return new URL('/api/match', location.origin);
   if (multiplayerServer) return new URL('/api/match', multiplayerServer);
   if (location.hostname.endsWith('.github.io')) {
     throw Object.assign(new Error('Online play is awaiting setup. The site owner needs to connect the multiplayer server.'), { status: 503 });
@@ -15,12 +17,12 @@ function endpoint() {
 function post(data, signal) {
   return fetch(endpoint(), {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
-    cache: 'no-store', credentials: 'omit', signal,
+    cache: 'no-store', credentials: 'omit', signal, keepalive: data.op === 'leave',
   });
 }
 
 async function request(data, abort = new AbortController()) {
-  const opening = ['create', 'find', 'join'].includes(data.op);
+  const opening = ['lobby', 'create', 'find', 'join'].includes(data.op);
   const timer = setTimeout(() => abort.abort(), opening ? 90_000 : 8000);
   try {
     const response = await post(data, abort.signal);
@@ -37,25 +39,28 @@ async function request(data, abort = new AbortController()) {
 export class Multiplayer {
   constructor(callbacks) { this.callbacks = callbacks; }
 
-  wake() {
-    if (!multiplayerServer || this.waking) return;
-    this.waking = fetch(new URL('/', multiplayerServer), {
-      method: 'HEAD', mode: 'no-cors', credentials: 'omit', cache: 'no-store',
-    }).catch(() => {}).finally(() => { this.waking = null; });
-  }
-
   start(op, loadout, code) {
     this.stop();
     const bytes = crypto.getRandomValues(new Uint8Array(16));
     const token = Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('');
-    const session = { token, first: { op, ...loadout, code, localElixir: true }, active: false, seq: 0, cursor: 0,
+    const session = { token, first: { op, ...loadout, code, localElixir: true, timedEffects: true }, active: false, seq: 0, cursor: 0,
       lastOK: Date.now(), busy: false, command: null, queue: [] };
     this.session = session;
-    this.callbacks.wait('Connecting to the arena…');
+    session.browsing = op === 'lobby';
+    this.callbacks.wait('Connecting to the arena…', null, session.browsing);
     session.wakeTimer = setTimeout(() => {
-      if (this.session === session && session.first) this.callbacks.wait('Waiting for the arena server to wake up…');
+      if (this.session === session && session.first) this.callbacks.wait('Waiting for the arena server to wake up…', null, session.browsing);
     }, 4500);
     this.poll(session);
+  }
+
+  // Serialize roster changes and Play clicks with the existing long-lived
+  // session so simultaneous clicks can only create one match.
+  browse(available, target, mode) {
+    const s = this.session;
+    if (!s?.browsing || s.active) return;
+    s.selection = { available, target, mode };
+    if (!s.busy) { clearTimeout(s.timer); this.poll(s); }
   }
 
   stop(leave = true) {
@@ -73,7 +78,7 @@ export class Multiplayer {
   send(command) {
     const s = this.session;
     if (!s?.active || (s.quitting && command.type !== 'surrender')) return false;
-    if (s.command && command.type !== 'card') return false;
+    if (s.command && !['card', 'upgrade'].includes(command.type)) return false;
     const seq = (s.queue.at(-1)?.seq ?? s.command?.seq ?? s.seq) + 1;
     const move = { ...command, seq };
     if (s.command) {
@@ -113,6 +118,7 @@ export class Multiplayer {
   receive(s, packet) {
     const first = !s.active;
     s.active = true;
+    s.live = packet.live;
     s.cursor = packet.cursor;
     s.seq = packet.seq;
     s.lastOK = Date.now();
@@ -146,7 +152,9 @@ export class Multiplayer {
     let watchdog;
     const arm = () => {
       clearTimeout(watchdog);
-      watchdog = setTimeout(() => abort.abort(), 1800);
+      // A live match normally sends every 67 ms. Switch to polling before
+      // a buffering proxy can hide an entire throw. Lobby heartbeats are slower.
+      watchdog = setTimeout(() => abort.abort(), s.live ? 500 : 1800);
     };
     try {
       arm();
@@ -193,8 +201,9 @@ export class Multiplayer {
     s.readAbort = reading ? abort : null;
     let delay = MATCH_UPDATE_MS;
     let packet;
+    const selection = s.selection;
     try {
-      packet = await request({ token: s.token, ...(s.first || { op: 'sync' }), v: 1, base: s.baseline?.serial,
+      packet = await request({ token: s.token, ...(s.first || { op: 'sync' }), ...selection, v: 1, base: s.baseline?.serial,
         ready: s.active || undefined, cursor: s.cursor || undefined, command: s.command || undefined }, abort);
       if (packet.wire) packet = this.unpack(s, packet.wire);
     } catch (err) {
@@ -211,7 +220,7 @@ export class Multiplayer {
       }
       const msg = 'Connection interrupted. Reconnecting…';
       if (s.active) this.callbacks.connection(msg);
-      else this.callbacks.wait(msg, s.code);
+      else this.callbacks.wait(msg, s.code, s.browsing);
       delay = 900;
     }
     if (s !== this.session) {
@@ -224,7 +233,13 @@ export class Multiplayer {
       clearTimeout(s.wakeTimer);
       s.first = null;
       s.lastOK = Date.now();
-      if (packet.status === 'waiting') {
+      if (packet.roster) {
+        if (selection === s.selection) {
+          s.selection = null;
+          this.callbacks.roster(packet.roster, packet.message);
+        }
+        delay = s.selection ? 0 : 1200;
+      } else if (packet.status === 'waiting') {
         s.code = packet.code;
         this.callbacks.wait(s.code ? 'Share this code with your opponent.' : 'Looking for another player…', s.code);
         delay = 700;

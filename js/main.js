@@ -13,6 +13,7 @@ import { CARDS, OPPONENTS } from './data/cards.js';
 import { cardArtUrl } from './data/royale-art.js';
 import { loadState, saveState } from './game/store.js';
 import { Multiplayer } from './game/multiplayer.js';
+import { displayName } from './game/profile.js';
 import { RivalLearning } from './ai/live-learning.js';
 
 const params = new URLSearchParams(location.search);
@@ -66,9 +67,10 @@ class Game {
         play: () => this.startMatch(),
         towerChange: (id) => {this.state.towerTroop=id;saveState(this.state);},
         ability: id => this.battle.activateAbility(id),
-        onlineOpen: () => { this.online.wake(); void this.learning.connect(); },
-        onlineStart: (op, code) => this.online.start(op, { deck: this.state.deck, towerTroop: this.state.towerTroop }, code),
-        onlineCancel: () => this.online.stop(),
+        upgrade: (round, id) => this.battle.upgrade(round, id),
+        onlineOpen: () => { this.connectOnline('lobby'); void this.learning.connect(); },
+        onlineStart: (op, mode, code) => this.connectOnline(op, mode, code),
+        browse: (...args) => this.online.browse(...args),
         onlineClose: () => { if (!this.online.session?.active) this.online.stop(); },
         deckChange: (deck) => { this.state.deck = [...deck]; saveState(this.state); },
         difficultyChange: (d) => { this.state.difficulty = d; saveState(this.state); },
@@ -94,7 +96,8 @@ class Game {
       stage: this.stage, arena: this.arena, ui: this.ui, audio: this.audio, battle: this.battle, canvas,
     });
     this.online = new Multiplayer({
-      wait: (message, code) => this.ui.onlinePanel.show(message, code, true),
+      wait: (message, code, browsing) => this.ui.onlinePanel.wait(message, code, browsing),
+      roster: (players, message) => this.ui.onlinePanel.list(players, message),
       frame: (packet, first) => {
         if (first) this.startOnline(packet);
         const index = this.input.selected;
@@ -113,8 +116,14 @@ class Game {
       },
       error: message => {
         if (this.ui.screen === 'battle') { this.toMenu(); this.ui.openPanel('online'); }
-        this.ui.onlinePanel.show(message);
+        this.ui.onlinePanel.error(message);
       },
+    });
+    window.addEventListener('pagehide', () => {
+      if (!this.online.session?.active) this.online.stop();
+    });
+    window.addEventListener('pageshow', ev => {
+      if (ev.persisted && this.ui.panelName === 'online') this.connectOnline('lobby');
     });
 
     this.stage.setCameraMode('menu', true);
@@ -161,10 +170,14 @@ class Game {
     await Promise.race([window.introFinished, new Promise(resolve => setTimeout(resolve, 8000))]);
     this.ui.hideBoot();
     this.audio.music('menu');
+    this.ui.showMenu();
+    let previous = '';
+    try { previous = displayName(localStorage.getItem('crown-clash-name')); } catch {}
+    this.username = await this.ui.askName(previous);
+    try { localStorage.setItem('crown-clash-name', this.username); } catch {}
     if (params.has('autostart') || params.has('autoplay')) {
       this.startMatch();
     } else {
-      this.ui.showMenu();
       const { learning, soloTrainingServer } = this.state.settings;
       const firstVisit = !this.state.soloTrainingPromptSeen;
       this.ui.showWelcome(firstVisit && learning && !soloTrainingServer);
@@ -236,14 +249,21 @@ class Game {
     return opponent;
   }
 
+  connectOnline(op, mode, code) {
+    this.online.start(op, { name: this.username, mode, deck: this.state.deck, towerTroop: this.state.towerTroop,
+      available: this.ui.onlinePanel.available.value }, code);
+  }
+
   startMatch() {
     clearTimeout(this.resultTimer);
     this.input.reset();
     const opponent = this.pickOpponent();
     const seed = Number(params.get('seed')) || ((Math.random() * 0x7fffffff) | 0) || 1;
-    this.ui.showBattle({ playerName: 'You', enemyName: opponent.name, enemyTitle: opponent.title + ' · ' + this.state.difficulty });
+    const mode = this.ui.mode;
+    this.ui.showBattle({ playerName: this.username, enemyName: opponent.name,
+      enemyTitle: (mode === 'chaos' ? 'Chaos' : opponent.title) + ' · ' + this.state.difficulty });
     this.battle.start({
-      deck: this.state.deck, towerTroop: this.state.towerTroop, opponent, difficulty: this.state.difficulty, seed,
+      mode, deck: this.state.deck, towerTroop: this.state.towerTroop, opponent, difficulty: this.state.difficulty, seed,
       autoplay: params.has('autoplay'), speed: Math.max(0.25, Number(params.get('speed')) || 1),
     });
     this.stage.setCameraMode('battle');
@@ -260,7 +280,9 @@ class Game {
   startOnline(packet) {
     clearTimeout(this.resultTimer);
     this.input.reset();
-    this.ui.showBattle({ online: true, team: packet.team, playerName: 'You', enemyName: 'Opponent', enemyTitle: 'Online 1v1' });
+    const { names, mode } = packet.frame;
+    this.ui.showBattle({ online: true, team: packet.team, playerName: names?.[packet.team] || this.username,
+      enemyName: names?.[1 - packet.team] || 'Opponent', enemyTitle: mode === 'chaos' ? 'Chaos 1v1' : 'Normal 1v1' });
     this.battle.startOnline(packet, this.online);
     this.stage.setCameraMode('battle', false, packet.team);
     this.syncInsets();

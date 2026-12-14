@@ -143,6 +143,13 @@ export class AudioEngine {
   }
 
   playCardCue(id, pan, gain) {
+    if (id === 'barbarian-king' || id === 'archer-queen-evolution') {
+      const king = id === 'barbarian-king';
+      const notes = king ? [98,147,196] : [659,988,1318];
+      notes.forEach((freq,i) => this.tone({type:king?'sawtooth':'triangle',freq,lowpass:king?600:2600,
+        dur:.29,gain:.08*gain,delay:i*.075,pan}));
+      return;
+    }
     const card = CARD_BY_ID[id];
     if (!card || card.family === 'wall-breakers') { this.play('deploy', { pan, gain }); return; }
     if (this.clips?.has(id)) { this.play(id, { pan, gain, important: true, rate: card.variant === 'evolution' ? 0.9 : card.variant === 'hero' ? 1.1 : 1 }); return; }
@@ -335,6 +342,18 @@ export class AudioEngine {
       const pan = typeof ev.x === 'number' ? (ev.x / 9) * (player === 0 ? 0.6 : -0.6) : 0;
       switch (ev.type) {
         case 'cardPlayed': this.playCardCue(ev.cardId, pan, ev.team === player ? 1 : 0.7); break;
+        case 'grab':
+          this.noise({filter:'bandpass',freq:240,freqEnd:1750,q:1.3,dur:1.95,gain:.14,pan});
+          this.tone({type:'triangle',freq:185,freqEnd:52,dur:.55,gain:.16,pan});
+          break;
+        case 'kingRage':
+          this.tone({type:'sawtooth',freq:82,freqEnd:246,lowpass:740,dur:.5,gain:.11,pan});
+          this.tone({type:'triangle',freq:123,freqEnd:369,dur:.46,delay:.06,gain:.1,pan});
+          break;
+        case 'cloak':
+          this.noise({filter:'bandpass',freq:3600,freqEnd:450,q:1,dur:.48,gain:.07,pan});
+          [1568,1175,784].forEach((freq,j)=>this.tone({type:'sine',freq,delay:j*.09,dur:.43,gain:.09,pan,echo:true}));
+          break;
         case 'wallBreakersRun':
           if (this.clips?.has('wallBreakersRun')) this.play('wallBreakersRun', { pan, important: true });
           else this.tone({ type: 'sawtooth', freq: 650, freqEnd: 1180, lowpass: 1800, dur: 0.23, gain: 0.08, pan });

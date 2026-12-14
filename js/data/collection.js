@@ -5,6 +5,7 @@ export const number = (v, fallback = 0) => Number.parseFloat(String(v ?? '').rep
 const stats = (r, name, hidden = false) => r.tables[name + (hidden ? ' hidden stats' : ' stats')] || [];
 const flight = new Set(['minion-giant','minions','minion-horde','bats','mega-minion','baby-dragon','electro-dragon','inferno-dragon','skeleton-dragons','flying-machine','balloon','skeleton-barrel','lava-hound','phoenix','spirit-empress']);
 const model = {
+  'barbarian-king':'barbarian',
   'fire-spirit':'sparkwisp','ice-spirit':'sparkwisp','heal-spirit':'sparkwisp','berserker':'barbarian',
   'firecracker':'scout','goblin-gang':'goblin','rascals':'colossus','royal-recruits':'prismguard',
   'ice-golem':'podstrider','suspicious-bush':'goblin','dart-goblin':'speargoblin','elixir-golem':'podstrider',
@@ -45,7 +46,7 @@ function unitFrom(r, name, group, hidden, makeUnit, kind = 'unit') {
   if (s['Freeze duration']) u.onHit={freeze:number(s['Freeze duration'])};
   if (s['Charge damage']) u.charge={dist:3,speedMult:2,dmgMult:number(s['Charge damage'])/dmg};
   if (s['Dash damage']) u.pounce={min:3.5,max:6,speed:12,dmgMult:number(s['Dash damage'])/dmg};
-  if (s['Damage (stage 1)']) u.ramp={times:[2,4],mults:[1,number(s['Damage (stage 2)'])/dmg,number(s['Damage (stage 3)'])/dmg]};
+  if (s['Damage (stage 1)']) u.ramp={times:[0,2,4],mults:[1,number(s['Damage (stage 2)'])/dmg,number(s['Damage (stage 3)'])/dmg]};
   if (s['Death damage']) u.deathBlast={dmg:number(s['Death damage']),radius:2.5,delay:.5,towerMult:1};
   if (s['Elixir for opponent']) u.deathElixir=number(s['Elixir for opponent']);
   return u;
@@ -132,8 +133,8 @@ export function expandCollection(baseUnits, baseCards, makeUnit, legacyArt) {
     if(r.slug==='firecracker'){u.shotgun=5;u.recoil=1;u.splash=1.5;}
     if(r.slug==='magic-archer'||r.slug==='bowler'){u.pierce=number(s['Projectile range (tiles)']);u.onHit=r.slug==='bowler'?{knockback:1}:null;}
     if(r.slug==='monk')u.thirdHit=422;
-    if(r.slug==='little-prince')u.ramp={times:[1.2,2.4],mults:[1,1.5,3]};
-    if(r.slug==='mighty-miner')u.ramp={times:[2,4],mults:[1,4,409/43]};
+    if(r.slug==='little-prince')u.ramp={times:[0,1.2,2.4],mults:[1,1.5,3]};
+    if(r.slug==='mighty-miner')u.ramp={times:[0,2,4],mults:[1,4,409/43]};
     if(r.slug==='spirit-empress'){const ground=groups.find(g=>g.name==='Ground Form');units['spirit-empress-ground']=unitFrom({...r,slug:'ground'},'Spirit Empress',ground,hidden.find(h=>h.name==='Ground Form'),makeUnit);units['spirit-empress-ground'].model='bloomtender';c.dualForm={cost:6,unit:c.unit,ground:'spirit-empress-ground'};}
   }
   for(const [id,def] of Object.entries({
@@ -162,6 +163,12 @@ export function expandCollection(baseUnits, baseCards, makeUnit, legacyArt) {
         const changes=Object.fromEntries(Object.entries(s).filter(([key,value])=>stats(r,r.name)[0]?.stats[key]!==value));
         u.evolutionStats=variant==='evolution'?changes:null;
         if(variant==='evolution') applyEvolution(u,r.slug,s,groups,units,childIds);
+        if(r.slug==='archer-queen'){
+          const companion=groups.find(g=>g.name==='Sneaky Archer');
+          const hidden=stats(r,title,true).find(g=>g.name===companion.name);
+          units['sneaky-archer']=unitFrom(r,companion.name,companion,hidden,makeUnit);
+          c.groups=[{unit:'sneaky-archer',count:number(companion.stats.Count),delay:number(hidden.stats['Deploy delay'])}];
+        }
         if(variant==='evolution'&&r.slug==='skeleton-army')c.groups=[{unit:'skeleton-general',count:1}];
       }else c.spell={...base.spell};
       if(variant==='hero'){
@@ -181,6 +188,28 @@ export function expandCollection(baseUnits, baseCards, makeUnit, legacyArt) {
     const ability=c.ability||stats(r,title).find(g=>g.name==='Ability')?.stats;
     if(c.rarity==='champion'&&ability){c.ability={...ability,cost:number(ability['Ability cost'],1),family:c.family};units[c.unit].ability=c.ability;}
     const u=units[c.unit];
+    if (c.family === 'boss-bandit') {
+      const hidden = stats(r, title, true).find(group => group.name === 'Ability').stats;
+      Object.assign(c.ability, { name: 'Getaway Grenade', cast: number(hidden['Ability cast time']),
+        duration: number(ability['Invisibility duration']), retreat: number(ability['Teleport range (tiles)']) });
+      Object.assign(u.pounce, { windup: .8, speed: 500 / 60, groundDash: true });
+      c.desc = 'Charges for 0.8 seconds before dashing at a ground target 3.5 to 6 tiles away. Getaway Grenade hides her for 1 second, then moves her 6 tiles toward her own side. Two uses per deployment.';
+    }
+    if(c.family==='barbarian-king'){
+      const [body,grab]=stats(r,title,true);
+      u.rageCards=number(u.sourceStats['Cards until Rage']);
+      u.kingBoost=number(body.stats['Rage boost'])/100;
+      Object.assign(c.ability,{name:'Gauntlet Grab',cast:number(grab.stats['Ability cast time']),
+        radius:number(ability['Radius (tiles)']),damage:number(ability['Area damage']),
+        impact:number(grab.stats['Damage radius (tiles)']),offset:2,duration:2});
+      c.desc='After four enemy card plays, he moves and attacks 30% faster for life. Gauntlet Grab pulls air and ground troops together ahead of him, then strikes for 563 damage.';
+    }
+    if(c.family==='archer-queen'){
+      const hidden=stats(r,title,true)[1].stats;
+      Object.assign(c.ability,{name:c.groups?'Cloaking Capes':'Cloaking Cape',cast:number(hidden['Ability cast time']),
+        attackBoost:number(ability['Attack speed boost'])/100,slow:number(ability['Self slow']||hidden['Self slow'])/100});
+      c.desc=(c.groups?'Deploys with two Sneaky Archers. Cloaking Capes hides all three':'Cloaking Cape hides the Queen')+' for 3.5 seconds and boosts attack speed by 180% while slowing movement by 25%.';
+    }
     if(!c.desc)c.desc=c.type==='spell'?spellDescription(c.family):`${c.name}. ${u?.flying?'Flying troop. ':''}${u?.targets==='buildings'?'Targets buildings. ':''}${u?.splash?'Deals area damage. ':''}${u?.spawn?'Produces reinforcements. ':''}${c.ability?'Activate its ability during battle.':''}`;
     if(c.variant==='evolution')c.desc+=` Evolves after ${c.cycles} regular deployment${c.cycles===1?'':'s'}.`;
     if(!c.tags.length)c.tags=c.type==='spell'?['spell','damage']:c.type==='building'?['building','defense']:[u?.targets==='buildings'?'siege':'melee',...(u?.flying?['air']:[]),...(u?.targets==='both'?['anti-air']:[]),...(u?.range>=4?['ranged']:[]),...(c.count>1?['swarm']:[]),...(u?.hp>2000?['tank']:[]),...(u?.splash?['splash']:[])];
@@ -195,13 +224,13 @@ function applyEvolution(u,slug,s,groups,units,childIds){
   if(s['Rage boost'])u.rageOnHit={boost:number(s['Rage boost'])/100,duration:number(s['Rage duration'],2)};
   if(s['Invincibility duration'])u.spawnInvincible=number(s['Invincibility duration']);
   if(s['Power shot damage'])u.powerShot={damage:number(s['Power shot damage']),min:4.5};
-  if(s['Sniper damage'])u.sniper={damage:number(s['Sniper damage']),shots:3,range:13};
+  if(s['Sniper damage'])u.sniper={damage:number(s['Sniper damage']),shots:number(s['Sniper shots'],3),range:13};
   if(s['Heal per kill'])u.healKill={small:168,medium:320,large:606,max:5640};
   if(s['Knockback (tiles)'])u.uppercut={distance:number(s['Knockback (tiles)']),every:number(s['Attacks per uppercut'],1)};
   if(slug==='royal-recruits')u.charge={dist:2,speedMult:2,dmgMult:2};
   if(slug==='battle-ram')u.kamikaze=false;
   if(slug==='furnace')u.spawn={...u.spawn,interval:2.4};
-  if(slug==='mortar')u.hitSpawn={unit:'goblin',count:1};
+  if(slug==='mortar')u.hitSpawns=[{unit:'goblin',count:1}];
   if(slug==='goblin-cage'){u.dmg=183;u.hitSpeed=.5;u.range=3;u.sight=3;u.hook={min:.5,max:3,cooldown:1};}
   if(slug==='bomber')u.pierce=10;
   if(slug==='ice-spirit'){
@@ -209,7 +238,7 @@ function applyEvolution(u,slug,s,groups,units,childIds){
     u.iceBlastDelay=3;
   }
   if(slug==='electro-dragon')u.chain={count:12,range:4};
-  if(slug==='inferno-dragon')u.ramp={times:[1.6,3.6,19.6],mults:[1,120/35,422/35,844/35]};
+  if(slug==='inferno-dragon')u.ramp={times:[0,1.6,3.6,19.6],mults:[1,120/35,422/35,844/35]};
   if(slug==='goblin-giant')u.spawn={unit:'goblin',count:1,interval:2.2,first:2.2,below:.5};
   if(slug==='giant')u.lowHealthRage=true;
   if(slug==='hunter')u.net={cooldown:5,duration:3,range:4};
@@ -223,7 +252,7 @@ function applyEvolution(u,slug,s,groups,units,childIds){
   if(slug==='skeleton-barrel')u.dropAt={threshold:.75,unit:'mite',count:7};
   if(slug==='skeleton-army'){units['skeleton-general']={...u,name:'Skeleton General',shield:81,hitSpeed:1,range:1.6,model:'prismguard'};}
   if(slug==='princess')u.onHit={slow:{pct:.3,dur:5.5}};
-  if(slug==='royal-ghost')u.hitSpawn={unit:'mite',count:2,cooldown:3};
+  if(slug==='royal-ghost')u.hitSpawns=[{unit:'mite',count:2,cooldown:3}];
   if(slug==='lumberjack'){units['lumberjack-ghost']={...u,deathSpawn:null,deathSpell:null,lifetime:5.5,invulnerable:true,towerDmgMult:.5,model:'barbarian'};u.deathSpawn={unit:'lumberjack-ghost',count:1};}
   if(slug==='wall-breakers'){units['wall-breaker-runner']={...u,hp:163,dmg:184,deathSpawn:null,model:'slingtoad'};u.deathSpawn={unit:'wall-breaker-runner',count:1};u.dmg=192;}
   if(slug==='dart-goblin')u.hitPoison={dps:64,crownDps:16,duration:1,radius:1.5};

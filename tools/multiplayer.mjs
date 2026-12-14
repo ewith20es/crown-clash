@@ -1,4 +1,6 @@
-import { randomInt } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
+import { displayName, MODES, NAME_HELP } from '../js/game/profile.js';
+import { pickUpgrade } from '../js/sim/chaos.js';
 import { constants, createGzip, gzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import { World } from '../js/sim/world.js';
@@ -11,6 +13,8 @@ import { encodeUpdate } from '../js/game/match-codec.js';
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const towers = ['tower-princess', 'cannoneer', 'dagger-duchess', 'royal-chef'];
 const grace = 45_000;
+const lobbyTTL = 8_000;
+const openings = ['create', 'find', 'join', 'lobby'];
 const gzipAsync = promisify(gzip);
 
 function fail(status, message) { throw Object.assign(new Error(message), { status }); }
@@ -21,25 +25,44 @@ export class MatchService {
     this.players = new Map();
     this.rooms = new Map();
     this.queue = new Set();
+    this.lobby = new Map();
     this.matches = new Set();
   }
 
   removeWaiting(p) {
+    this.lobby.delete(p.id);
     this.queue.delete(p);
     if (p.code) this.rooms.delete(p.code);
     p.code = null;
   }
 
-  pair(a, b) {
+  pair(a, b, mode = a.mode) {
     const players = [a, b];
     const world = new World({ seed: randomInt(1, 0x7fffffff), decks: players.map(p => p.deck),
-      towerTroops: players.map(p => p.towerTroop) });
-    const match = { players, world, cursor: 0, batches: [], start: null, finished: null };
+      towerTroops: players.map(p => p.towerTroop), mode, names: players.map(p => p.name) });
+    const match = { players, world, steps: 0, cursor: 0, batches: [], start: null, finished: null };
     players.forEach((p, team) => {
       this.removeWaiting(p);
       Object.assign(p, { match, team, ready: false, seq: 0 });
     });
     this.matches.add(match);
+  }
+
+  browse(p, data, now) {
+    if (data.available !== undefined) p.available = data.available;
+    const visible = peer => peer && peer !== p && now - peer.seen < lobbyTTL;
+    let message;
+    if (data.target !== undefined) {
+      const other = this.lobby.get(data.target);
+      const accepts = peer => peer.available === 'both' || peer.available === data.mode;
+      if (visible(other) && MODES.includes(data.mode) && accepts(other) && accepts(p)) {
+        this.pair(other, p, data.mode);
+        return;
+      }
+      message = 'That player is no longer available for this mode.';
+    }
+    const roster = [...this.lobby.values()].filter(visible).map(({ id, name, available }) => ({ id, name, available }));
+    return { status: 'waiting', roster, message };
   }
 
   collect(m) {
@@ -79,7 +102,12 @@ export class MatchService {
         this.end(m, missing.every(Boolean) ? 'draw' : missing[0] ? 1 : 0, 'disconnect');
       } else if (m.start !== null) {
         const until = Math.floor((now - m.start) / (SIM_DT * 1000));
-        for (let i = 0; i < 12 && m.world.tick < until && m.world.phase !== 'ended'; i++) m.world.step(SIM_DT);
+        // Picking consumes real time with the combat tick frozen. Count those
+        // steps too, so the simulation never fast-forwards after a pause.
+        for (let i = 0; i < 12 && m.steps < until && m.world.phase !== 'ended'; i++) {
+          m.world.step(SIM_DT);
+          m.steps++;
+        }
         this.collect(m);
       }
     }
@@ -88,26 +116,38 @@ export class MatchService {
   request(data) {
     const { op, token } = data ?? {};
     if (typeof token !== 'string' || !/^[a-f0-9]{32}$/.test(token)) fail(400, 'Invalid player session.');
+    if (data.available !== undefined && data.available !== 'both' && !MODES.includes(data.available)) {
+      fail(400, 'Invalid availability.');
+    }
     const now = this.now();
     let p = this.players.get(token);
-    if (['create', 'find', 'join'].includes(op)) {
+    if (openings.includes(op)) {
       if (!p) {
         if (!Array.isArray(data.deck) || !data.deck.every(id => typeof id === 'string' && Object.hasOwn(CARD_BY_ID, id))
             || !isValidDeck(data.deck) || !towers.includes(data.towerTroop)) fail(400, 'Choose a valid battle deck and tower troop.');
         if (this.players.size >= 512) fail(503, 'The arena is full. Try again shortly.');
+        const mode = data.mode ?? 'normal';
+        if (!MODES.includes(mode)) fail(400, 'Invalid battle mode.');
+        const name = displayName(data.name ?? (op === 'lobby' ? '' : 'Player'));
+        if (!name) fail(400, NAME_HELP);
         let other;
         if (op === 'join') {
           other = this.rooms.get(String(data.code).trim().toUpperCase());
           if (!other || now - other.seen >= grace) fail(404, 'Room unavailable. Check the code or ask for a new one.');
         }
-        p = { token, deck: data.deck, towerTroop: data.towerTroop, seen: now, localElixir: data.localElixir === true };
+        p = { token, name, mode, deck: data.deck, towerTroop: data.towerTroop, seen: now,
+          localElixir: data.localElixir === true, timedEffects: data.timedEffects === true };
         this.players.set(token, p);
-        if (op === 'create') {
+        if (op === 'lobby') {
+          p.id = randomUUID();
+          p.available = 'both';
+          this.lobby.set(p.id, p);
+        } else if (op === 'create') {
           do { p.code = Array.from({ length: 6 }, () => alphabet[randomInt(alphabet.length)]).join(''); }
           while (this.rooms.has(p.code));
           this.rooms.set(p.code, p);
         } else if (op === 'find') {
-          other = [...this.queue].find(peer => now - peer.seen < grace);
+          other = [...this.queue].find(peer => peer.mode === mode && now - peer.seen < grace);
           if (!other) this.queue.add(p);
         }
         if (other) this.pair(other, p);
@@ -117,13 +157,17 @@ export class MatchService {
       fail(410, 'Your session expired. Open Multiplayer to play again.');
     }
     p.seen = now;
-    const m = p.match;
     if (op === 'leave') {
-      if (m) this.end(m, 1 - p.team, 'surrender');
+      if (p.match) this.end(p.match, 1 - p.team, 'surrender');
       else { this.removeWaiting(p); this.players.delete(token); }
       return { status: 'left' };
     }
-    if (!['create', 'find', 'join', 'sync'].includes(op)) fail(400, 'Unknown arena request.');
+    if (!openings.includes(op) && op !== 'sync') fail(400, 'Unknown arena request.');
+    if (!p.match && p.id) {
+      const listing = this.browse(p, data, now);
+      if (listing) return listing;
+    }
+    const m = p.match;
     if (!m) return { status: 'waiting', code: p.code ?? null };
     if (op === 'sync' && data.ready === true) {
       p.ready = true;
@@ -143,6 +187,7 @@ export class MatchService {
             checkElixir: !p.localElixir, boosted: p.localElixir && typeof command.boosted === 'boolean' ? command.boosted : undefined,
           });
         } else if (command.type === 'ability') p.accepted = w.activateAbility(p.team, command.id);
+        else if (command.type === 'upgrade') p.accepted = pickUpgrade(w, p.team, command.round, command.id);
       }
       this.collect(m);
       // Send moves on the existing streams as soon as they are validated.
@@ -163,7 +208,8 @@ export class MatchService {
       const previous = p.baseline;
       const serial = (previous?.serial ?? 0) + 1;
       const { wire, baseline } = encodeUpdate(m.world, p.team,
-        { live, seq: p.seq, accepted: p.accepted, cursor: m.cursor, events, localElixir: p.localElixir }, serial,
+        { live, seq: p.seq, accepted: p.accepted, cursor: m.cursor, events,
+          localElixir: p.localElixir, timedEffects: p.timedEffects }, serial,
         previous?.serial === data.base ? previous : null);
       p.baseline = baseline;
       return { status: 'match', wire };
@@ -211,7 +257,8 @@ function watch(req, res, service, data) {
   };
   const flush = () => {
     if (output.writableNeedDrain || res.writableNeedDrain) return;
-    if (tick === match.world.tick && cursor === match.cursor && seq === p.seq && Date.now() - lastWrite < 500) return;
+    const heartbeat = match.world.choosing ? 250 : 500;
+    if (tick === match.world.tick && cursor === match.cursor && seq === p.seq && Date.now() - lastWrite < heartbeat) return;
     send(service.update(p, { cursor, base, v: 1 }).wire);
     if (match.world.phase === 'ended') close();
   };

@@ -2,6 +2,7 @@
 // simulation events into camera shakes, banners, sounds and effects.
 import * as THREE from 'three';
 import { ARENA, SIM_DT, MATCH, TEAMS, UNIT_VISUAL_SCALE } from '../config.js';
+import { pickUpgrade } from '../sim/chaos.js';
 import { World } from '../sim/world.js';
 import { OnlineWorld } from './online-world.js';
 import { Bot } from '../ai/bot.js';
@@ -121,10 +122,11 @@ export class Battle {
 
   // ───────────────────────── lifecycle ─────────────────────────
 
-  start({ deck, towerTroop, opponent, difficulty, seed, autoplay = false, speed = 1 }) {
+  start({ mode, deck, towerTroop, opponent, difficulty, seed, autoplay = false, speed = 1 }) {
     this.cleanup();
     this.learning.beginSolo(autoplay);
-    this.world = new World({ seed, decks: [deck, opponent.deck], towerTroops: [towerTroop,'tower-princess'] });
+    this.world = new World({ seed, mode, botTeams: autoplay ? [PLAYER, ENEMY] : [ENEMY],
+      decks: [deck, opponent.deck], towerTroops: [towerTroop,'tower-princess'] });
     const head = this.learning.head();
     this.bot = createRival(this.world, ENEMY, { difficulty, seed: seed + 7, head });
     if (!autoplay && this.learning.enabled) this.lesson = new MatchLearning(head);
@@ -160,6 +162,7 @@ export class Battle {
     const world = this.world;
     const ack = this.pendingMoves.get(packet.seq);
     const rejected = !!ack && !packet.accepted;
+    if (this.upgradeSeq && (packet.seq >= this.upgradeSeq || rejected)) this.upgradeSeq = null;
     const elapsed = packet.frame.time - world.time;
     // When an update arrives early, blend from the pose currently on screen.
     // After a long disconnect, catch up immediately to the live positions.
@@ -167,7 +170,7 @@ export class Battle {
     // A command can arrive between simulation ticks. Preserve the interpolation
     // interval of projectiles already in flight while applying the new troops.
     const blendFrom = sameTick ? 0 : elapsed > .5 ? 1 : this.alpha;
-    world.apply(packet.frame, blendFrom);
+    world.apply(packet.frame, blendFrom, ack && packet);
     if (ack && packet.accepted) {
       if (ack.signal) this.lesson?.record(ack.signal);
       if (ack.placement) this.settlePlacement(packet, ack.placement);
@@ -187,6 +190,16 @@ export class Battle {
     this.ui.setStars(world.players[this.player].stars, world.players[1 - this.player].stars);
     if (world.phase === 'ended') this.finish({ winner: world.winner,
       stars: world.players.map(p => p.stars), reason: world.endReason });
+    this.refreshHud(false);
+  }
+
+  upgrade(round, id) {
+    if (!this.running || this.ended || this.autoBot || !this.world?.choosing) return;
+    if (this.online) {
+      if (this.upgradeSeq) return;
+      this.upgradeSeq = this.online.send({ type: 'upgrade', round, id });
+      if (this.upgradeSeq) this.pendingMoves.set(this.upgradeSeq, { cost: 0 });
+    } else pickUpgrade(this.world, this.player, round, id);
     this.refreshHud(false);
   }
 
@@ -251,6 +264,7 @@ export class Battle {
     if (this.world && !this.online) this.learning.endSolo();
     for (const move of this.pendingMoves.values()) this.clearPlacement(move.placement);
     this.pendingMoves.clear();
+    this.upgradeSeq = null;
     const scene = this.stage.scene;
     for (const rec of this.views.values()) {
       scene.remove(rec.view.root);
@@ -274,7 +288,7 @@ export class Battle {
   }
 
   canPlayerAct() {
-    return !!this.world && this.running && !this.ended && !this.autoBot;
+    return !!this.world && this.running && !this.ended && !this.autoBot && !this.world.choosing;
   }
 
   /** Try to play a card for the local player. Gives UI/audio feedback either way. */
@@ -298,8 +312,11 @@ export class Battle {
       this.pendingMoves.set(seq, move);
       this.world.spend(this.player, move);
       this.refreshHud(false);
+      this.world.previewFlight(seq, this.player, res);
       move.placement = this.startPlacement(res, handIndex);
-      this.audio.handleEvents([{ type: 'cardPlayed', cardId: res.deployment?.id ?? res.card.id, team: this.player, x: res.x }], this.world, this.player);
+      const sounds = [{ type: 'cardPlayed', cardId: res.deployment.id, team: this.player, x: res.x }];
+      if (res.deployment.type === 'spell') sounds.push({ type: 'spellCast', team: this.player, x: res.x });
+      this.audio.handleEvents(sounds, this.world, this.player);
     } else {
       const signal = this.lesson && describeMove(this.world, this.player, handIndex, res, this.lesson.head);
       if (!this.world.playCard(this.player, handIndex, x, z)) return false;
@@ -396,8 +413,8 @@ export class Battle {
     }
 
     if (this.online) {
-      world.updateMovement(dt);
-      if (this.running) {
+      if (!world.choosing) world.updateMovement(dt);
+      if (this.running && !world.choosing) {
         const before = Math.floor(world.players[this.player].aether);
         world.refillElixir(this.player);
         const balance = world.players[this.player].aether;
@@ -412,7 +429,7 @@ export class Battle {
       this.acc += dt * this.speed;
       let steps = 0;
       while (this.acc >= SIM_DT && steps < MAX_STEPS_PER_FRAME * Math.max(1, this.speed)) {
-        if (world.phase !== 'ended') {
+        if (world.phase !== 'ended' && !world.choosing) {
           this.bot.update(SIM_DT);
           if (this.autoBot) this.autoBot.update(SIM_DT);
         }
@@ -453,6 +470,7 @@ export class Battle {
       return played >= card.cycles ? 'READY' : `${played}/${card.cycles}`;
     });
     this.ui.setHandCosts(costs, cycles);
+    this.ui.setChaos(world.phase === 'ended' ? null : p.chaos, world.time, this.upgradeSeq || this.autoBot, p.hand);
     if (force) this.ui.setStars(world.players[this.player].stars, world.players[1 - this.player].stars);
   }
 
@@ -489,6 +507,8 @@ export class Battle {
       const y = e.drawY ?? e.py + (e.y - e.py) * alpha;
       rec.x = x; rec.y = y; rec.z = z;
       const root = rec.view.root;
+      root.visible = e.state !== 'getaway';
+      if (!root.visible) continue;
       root.position.set(x, y, z);
       let dep = 1;
       if (e.deployLeft > 0 && e.deployTime > 0) {
@@ -518,7 +538,10 @@ export class Battle {
       s.frozen = e.frozen > 0;
       s.stunned = e.stunned > 0;
       s.slowed = e.slowT > 0;
-      s.hasted = e.hasteT > 0;
+      s.hasted = e.hasteT > 0 || e.championState === 'rage';
+      s.cloaked = e.championState === 'cloak';
+      const cast = def.ability?.cast && world.pending.find(p => p.kind === 'championCast' && p.targetId === e.id);
+      s.casting = cast ? 1 - cast.timeLeft / cast.duration : 0;
       s.active = e.active !== false;
       s.lifeFrac = e.lifeMax > 0 ? Math.max(0, e.lifeLeft / e.lifeMax) : 1;
       s.charged = !!e.charged;
@@ -620,9 +643,9 @@ export class Battle {
     }
     this.fx.handleEvents(events, world);
     this.overlay.handleEvents(events, world);
-    // The local player already heard the placement on release.
+    // The local player already heard placement and launch on release.
     const sounds = this.online && events.some(e => e.type === 'cardPlayed' && e.team === this.player)
-      ? events.filter(e => e.type !== 'cardPlayed' || e.team !== this.player) : events;
+      ? events.filter(e => e.team !== this.player || (e.type !== 'cardPlayed' && e.type !== 'spellCast')) : events;
     audio.handleEvents(sounds, world, this.player);
   }
 

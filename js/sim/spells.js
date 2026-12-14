@@ -79,7 +79,7 @@ export function resolveSpell(w, p) {
     case 'shardstorm': {
       const waves = Math.max(1, s.waves | 0);
       const wave = p.wave | 0;
-      areaDamage(w, p, s, s.damage, 0);
+      areaDamage(w, p, s, s.damage, s.knockback || 0);
       impactEvent(w, p, s, wave, waves, 0);
       p.wave = wave + 1;
       if (p.wave < waves) { p.timeLeft += Math.max(s.waveGap || 0, 0); return false; }
@@ -133,8 +133,8 @@ export function resolveSpell(w, p) {
       return true;
     }
     case 'seedpod':
-      w._spawnGroup(s.unit, p.team, p.x, p.z, s.count, 0.5, p.cardId, false);
-      if(s.evolution==='goblin-barrel')w._spawnGroup('goblin',p.team,-p.x,p.z,3,.5,p.cardId,false);
+      w._spawnGroup(s.unit, p.team, p.x, p.z, s.count, 0.5, p.cardId);
+      if(s.evolution==='goblin-barrel')w._spawnGroup('goblin',p.team,-p.x,p.z,s.count,.5,p.cardId);
       impactEvent(w, p, s, 0, 1, 0);
       return true;
     case 'skyfork': {
@@ -202,7 +202,21 @@ export function updateZones(w, dt) {
   for (let zi = 0; zi < zones.length; zi++) {
     const zn = zones[zi];
     const s = zn._spell;
-    if (zn.kind === 'overclock') {
+    if (zn.kind === 'gauntlet') {
+      // One initial interrupt, then a continuous pull. Only the inner circle hits.
+      for (const e of ents) {
+        if (!e.alive || e.team === zn.team || e.kind !== 'unit' || !inArea(e, zn.x, zn.z, zn.radius)) continue;
+        if (zn.timeLeft === zn.duration) w._stun(e, .5);
+        w._pull(e, zn.x, zn.z, 4 * dt);
+      }
+      if (zn.timeLeft <= dt + EPS) {
+        for (const e of ents) {
+          if (e.alive && e.team !== zn.team && e.kind === 'unit' && inArea(e, zn.x, zn.z, s.impact))
+            w._damage(e, s.damage, zn.team, s.family);
+        }
+        w._emit({type:'blast',sourceType:s.family,team:zn.team,x:zn.x,z:zn.z,radius:s.impact});
+      }
+    } else if (zn.kind === 'overclock') {
       for (let i = 0; i < ents.length; i++) {
         const e = ents[i];
         if (!e.alive || e.team !== zn.team || e.kind === 'tower' || !inArea(e, zn.x, zn.z, zn.radius)) continue;

@@ -66,6 +66,7 @@ const standard = {
     spellDef: 0.9,
     laneNoise: 0,
     tracksAether: true,
+    chainDash: true,                       // save Golden Knight's dash for a chain or tower
     pull: true,
     supportTiming: true,
     aggression: 1.1,

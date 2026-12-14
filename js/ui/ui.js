@@ -8,7 +8,9 @@ import { icon, EMBLEM } from './icons.js';
 import { createCard, applyArtAll } from './card.js';
 import { cardArtUrl } from '../data/royale-art.js';
 import { DeckBuilder } from './deckbuilder.js';
-import { MultiplayerPanel } from './multiplayer-panel.js';
+import { MultiplayerPanel, modes } from './multiplayer-panel.js';
+import { displayName, NAME_HELP, NAME_LIMIT, MODES } from '../game/profile.js';
+import { unpackModifier } from '../data/modifiers.js';
 import { SettingsPanel, HowToPanel } from './panels.js';
 import {
   formatClock, formatNumber, formatDelta, normalizeState, normalizeSettings, reasonText, resultStatRows,
@@ -182,18 +184,32 @@ export class UI {
     h('span', { class: 'btn__icon', html: icon('swords') }),
     h('span', { class: 'btn__label', text: 'Battle' }));
 
+    this.playerBadge = h('b', { text: 'Royal Challenger' });
+    this.mode = 'normal';
+    const modePicker = h('div', { class: 'mode-picker', role: 'group', 'aria-label': 'Battle mode against bot' });
+    for (const mode of MODES) {
+      const meta = modes[mode];
+      const btn = h('button', { class: 'mode-option mode-' + mode, type: 'button',
+        'aria-pressed': String(this.mode === mode), onclick: () => {
+          this.mode = mode;
+          this._sound('click');
+          for (const el of modePicker.children) el.setAttribute('aria-pressed', String(el === btn));
+        } }, h('span', { class: 'mode-icon', html: icon(meta.icon) }),
+        h('span', {}, h('b', { text: meta.name }), h('small', { text: meta.summary })),
+        h('span', { class: 'mode-check', html: icon('check') }));
+      modePicker.append(btn);
+    }
     this.elMenu = h('div', { class: 'scr scr-menu', id: 'ui-menu' },
       h('img', { class: 'royal-hero royal-hero--left', src: 'assets/chr/knight.png', alt: '', draggable: 'false' }),
       h('img', { class: 'royal-hero royal-hero--right', src: 'assets/chr/giant.png', alt: '', draggable: 'false' }),
       h('div', { class: 'menu-top' },
-        h('div',{class:'player-badge'},h('span',{class:'player-badge__shield',text:'11'}),h('div',null,h('b',{text:'Royal Challenger'}),h('small',{text:'CROWN CLASH'}))),
+        h('div',{class:'player-badge'},h('span',{class:'player-badge__shield',text:'11'}),h('div',null,this.playerBadge,h('small',{text:'CROWN CLASH'}))),
         trophy, h('div', { class: 'menu-top__btns' }, howBtn, setBtn)),
       logo,
-      h('div', { class: 'menu-fill' },
-        h('div',{class:'arena-plaque'},h('span',{html:icon('trophy')}),h('div',null,h('b',{text:'Royal Arena'}),h('small',{text:'1v1 · Classic Battle'})))),
+      h('div', { class: 'menu-fill' }, modePicker),
       h('div', { class: 'menu-bottom' },
         peek,
-        h('div', { class: 'menu-diff' }, h('span', { class: 'menu-diff__label', text: 'Rival' }), this.diffSeg),
+        h('div', { class: 'menu-diff' }, h('span', { class: 'menu-diff__label', text: 'Bot' }), this.diffSeg),
         h('div', { class: 'menu-actions' }, deckBtn, this.battleBtn)),
       h('nav',{class:'royal-nav','aria-label':'Game navigation'},
         h('button',{type:'button',onclick:ev=>this.openPanel('deck',ev)},h('span',{html:icon('cards')}),h('b',{text:'Cards'})),
@@ -237,8 +253,8 @@ export class UI {
     this.enemyNameEl = h('div', { class: 'hud-name' });
     this.enemyTitleEl = h('div', { class: 'hud-title' });
     this.youNameEl = h('div', { class: 'hud-name', text: 'You' });
-    this.enemyStars = this._starRow('hud-crowns hud-crowns--enemy');
-    this.youStars = this._starRow('hud-crowns hud-crowns--you');
+    this.enemyStars = this._starRow('hud-stars hud-stars--enemy');
+    this.youStars = this._starRow('hud-stars hud-stars--you');
 
     this.timerLabel = h('div', { class: 'timer__label', text: PHASE_LABEL.regular });
     this.timerValue = h('div', { class: 'timer__value', text: '0:00' });
@@ -297,18 +313,87 @@ export class UI {
 
     this.bannerLayer = h('div', { class: 'banner-layer', 'aria-live': 'assertive' });
     this.connection = h('div', { class: 'online-connection', role: 'status', hidden: true });
-    this.elBattle = h('div', { class: 'scr scr-battle', id: 'ui-battle' }, this.elTop, this.bannerLayer, this.elBottom, this.connection);
+    this.chaosClock = h('b');
+    this.earned = h('div', { class: 'earned' });
+    this.picks = h('div', { class: 'upgrade-options', role: 'group', 'aria-label': 'Choose a Chaos upgrade' });
+    this.pickNote = h('p', { class: 'pick-note' });
+    this.chaosHud = h('section', { class: 'chaos-hud', hidden: true },
+      h('div', { class: 'chaos-strip' }, h('span', { html: icon('bolt') }), this.chaosClock, this.earned), this.picks, this.pickNote);
+    this.elBattle = h('div', { class: 'scr scr-battle', id: 'ui-battle' }, this.elTop, this.bannerLayer, this.elBottom, this.chaosHud, this.connection);
+  }
+
+  setChaos(c, time, locked, hand) {
+    if (!c) {
+      if (this.chaosHud.hidden && this.chaosKey === '') return;
+      this.chaosHud.hidden = true;
+      this.chaosKey = '';
+      for (const slot of this.slots) delete slot.btn.dataset.tier;
+      return;
+    }
+    const choosing = c.options.length > 0;
+    const remaining = Math.max(0, Math.ceil(c.next - time - 1e-6));
+    const text = c.remaining ? (choosing ? 'Choose a modifier' : 'Waiting for opponent') + ' · ' + c.remaining + 's'
+      : c.next == null ? 'Chaos' : 'Next modifier in ' + remaining + 's';
+    if (this.chaosClock.textContent !== text) this.chaosClock.textContent = text;
+    for (let i = 0; i < hand.length; i++) {
+      const slot = this.slots[i].btn, tier = c.upgrades[hand[i]];
+      if (slot.dataset.tier !== tier) {
+        if (tier) slot.dataset.tier = tier;
+        else delete slot.dataset.tier;
+      }
+    }
+    const key = [c.round, choosing, !!c.remaining, !!locked].join('/');
+    if (key === this.chaosKey) return;
+    this.chaosKey = key;
+    this.chaosHud.hidden = false;
+    this.chaosHud.classList.toggle('is-picking', !!c.remaining);
+    if (choosing && !locked) this._sound('open');
+    this.picks.hidden = !choosing;
+    const round = c.round;
+    this.picks.replaceChildren(...c.options.map(token => {
+      const { id, tier, title, desc } = unpackModifier(token);
+      return h('button', { type: 'button', dataset: { tier }, disabled: !!locked,
+        onclick: () => this._emit('upgrade', round, token) },
+        h('strong', { text: tier }),
+        h('img', { src: cardArtUrl(id), alt: '' }),
+        h('b', { text: CARD_BY_ID[id].name }),
+        h('span', { text: title }), h('small', { text: desc }));
+    }));
+    this.pickNote.hidden = !choosing;
+    this.pickNote.textContent = round === 1 ? 'Your pick becomes Legendary in round 4.'
+      : round === 4 ? CARD_BY_ID[c.first].name + ' is now Legendary and has all three effects.'
+      : 'The left modifier activates when time runs out.';
+    const upgrades = Object.entries(c.upgrades);
+    this.earned.hidden = !!c.remaining || !upgrades.length;
+    if (upgrades.length > this.earned.childElementCount) this.showUpgrade(...upgrades.at(-1));
+    this.earned.replaceChildren(...upgrades.map(([id, tier]) => {
+      const { title, desc } = unpackModifier(id + ':' + tier);
+      const label = CARD_BY_ID[id].name + ' · ' + tier + ' · ' + title + ' · ' + desc;
+      return h('button', { type: 'button', dataset: { tier }, title: label,
+        'aria-label': label, onclick: () => this.showUpgrade(id, tier) },
+        h('img', { src: cardArtUrl(id), alt: '' }));
+    }));
+  }
+
+  showUpgrade(id, tier) {
+    const { desc } = unpackModifier(id + ':' + tier);
+    const text = CARD_BY_ID[id].name + ' · ' + desc;
+    this.hint(text);
+    clearTimeout(this.upgradeTimer);
+    this.upgradeTimer = setTimeout(() => { if (this._hintText === text) this.hint(null); }, tier === 'legendary' ? 5500 : 3000);
   }
 
   setAbilities(abilities) {
-    const signature=abilities.map(a=>`${a.id}:${a.remaining}:${Math.ceil(a.cooldown)}:${a.ready}`).join('|');
+    const signature=abilities.map(a=>`${a.id}:${a.name}:${a.remaining}:${Math.ceil(a.cooldown)}:${a.ready}:${a.rage}`).join('|');
     if(signature===this.abilitySignature)return;
     this.abilitySignature=signature;
     this.abilityBar.replaceChildren(...abilities.map(a=>h('button',{
       class:'btn btn--gold btn--xs ability-button',type:'button',disabled:!a.ready,
       'aria-label':`Activate ${a.name} ability`,onclick:()=>this._emit('ability',a.id),
     },h('img',{src:cardArtUrl(a.cardId),alt:'',class:'ability-portrait'}),
-      h('span',{class:'ability-copy'},h('b',{text:a.name.replace(' Hero','')}),h('small',{text:a.remaining<=0?'Used this deployment':a.cooldown>0?`Ready in ${Math.ceil(a.cooldown)}s`:`${a.cost} elixir · ${a.remaining} use${a.remaining===1?'':'s'}`})))));
+      h('span',{class:'ability-copy'},h('b',{text:a.name.replace(' Hero','')}),h('small',{text:
+        a.rage != null ? `${a.remaining ? a.cost+' elixir' : 'Used'} · ${a.rage===4?'Raged':'Rage '+a.rage+'/4'}` :
+        a.remaining<=0?'Used this deployment':a.cooldown>0?`Ready in ${Math.ceil(a.cooldown)}s`:`${a.cost} elixir · ${a.remaining} use${a.remaining===1?'':'s'}`})))));
   }
 
   _buildResult() {
@@ -317,6 +402,7 @@ export class UI {
     this.resYouStars = this._starRow('result-stars');
     this.resEnemyStars = this._starRow('result-stars');
     this.resEnemyName = h('span', { class: 'result-side__name' });
+    this.resPlayerName = h('span', { class: 'result-side__name' });
     this.resTrophyDelta = h('span', { class: 'result-trophy__delta' });
     this.resTrophyTotal = h('b', { class: 'result-trophy__total' });
     this.resStats = h('dl', { class: 'result-stats' });
@@ -334,7 +420,7 @@ export class UI {
       this.resTitle,
       this.resReason,
       h('div', { class: 'result-sides' },
-        h('div', { class: 'result-side result-side--you' }, h('span', { class: 'result-side__name', text: 'You' }), this.resYouStars.el),
+        h('div', { class: 'result-side result-side--you' }, this.resPlayerName, this.resYouStars.el),
         h('div', { class: 'result-side__vs', text: 'vs' }),
         h('div', { class: 'result-side result-side--enemy' }, this.resEnemyName, this.resEnemyStars.el)),
       h('div', { class: 'result-trophy' },
@@ -363,8 +449,8 @@ export class UI {
       change: (s) => this._setSettings(s),
     });
     this.howtoPanel = new HowToPanel(base);
-    this.onlinePanel = new MultiplayerPanel((op, code) => this._emit('onlineStart', op, code), base.close,
-      () => { this._emit('onlineCancel'); this.onlinePanel.show(); });
+    this.onlinePanel = new MultiplayerPanel((...args) => this._emit('onlineStart', ...args), base.close,
+      (...args) => this._emit('browse', ...args));
     this.panels = { deck: this.deckBuilder.el, settings: this.settingsPanel.el, howto: this.howtoPanel.el, online: this.onlinePanel.el };
     const backdrop = h('div', {
       class: 'panel-backdrop',
@@ -498,6 +584,40 @@ export class UI {
     this._refreshMenu();
   }
 
+  askName(previous) {
+    return new Promise(resolve => {
+      const input = h('input', { id: 'username', maxlength: NAME_LIMIT, autocomplete: 'off', autofocus: true,
+        spellcheck: 'false', required: true, placeholder: 'Enter a username', 'aria-describedby': 'name-help',
+        oninput: () => input.setCustomValidity('') });
+      input.value = previous;
+      const form = h('form', { onsubmit: ev => {
+        ev.preventDefault();
+        const name = displayName(input.value);
+        if (!name) {
+          input.setCustomValidity(NAME_HELP);
+          input.reportValidity();
+          return;
+        }
+        this.playerBadge.textContent = name;
+        this.onlinePanel.me.textContent = name;
+        dialog.close();
+        dialog.remove();
+        resolve(name);
+      } },
+      h('span', { class: 'name-crest', html: icon('star') }),
+      h('h2', { class: 'modal__title', id: 'name-title', text: 'Choose your username' }),
+      h('p', { class: 'modal__text', text: 'Other players will see it in the lobby and in battle.' }),
+      h('label', { for: 'username', text: 'Username' }), input,
+      h('small', { id: 'name-help', text: NAME_HELP }),
+      h('button', { type: 'submit', class: 'btn btn--gold' }, h('span', { text: 'Continue' })));
+      const dialog = h('dialog', { class: 'modal name-dialog', 'aria-labelledby': 'name-title',
+        oncancel: ev => ev.preventDefault() }, form);
+      this.root.append(dialog);
+      dialog.showModal();
+      input.select();
+    });
+  }
+
   showWelcome(offerSoloTraining) {
     const finishWelcome = () => {
       if (this.state.firstRun) {
@@ -560,6 +680,7 @@ export class UI {
     this.resTitle.textContent = OUTCOME_TITLE[outcome];
     this.resReason.textContent = reasonText(r.reason, outcome);
     this.resEnemyName.textContent = this.info.enemyName;
+    this.resPlayerName.textContent = this.info.playerName;
     this.resYouStars.n = -1;
     this.resEnemyStars.n = -1;
     this._setStarRow(this.resYouStars, stars[0], false);
@@ -608,7 +729,7 @@ export class UI {
     if (this.panelName) this.closePanel(true);
     this._sound('open');
     if (name === 'online') {
-      this.onlinePanel.show();
+      this.onlinePanel.extra.open = false;
       this._emit('onlineOpen');
     }
     if (name === 'deck') this.deckBuilder.open();
@@ -677,6 +798,9 @@ export class UI {
   // ───────────────────────────── battle HUD ─────────────────────────────
 
   _resetBattleState() {
+    this.setChaos(null);
+    clearTimeout(this.upgradeTimer);
+    this.earned.replaceChildren();
     for (const slot of this.slots) {
       if (slot.cardEl) slot.cardEl.remove();
       slot.cardEl = null;

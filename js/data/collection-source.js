@@ -1,4 +1,4 @@
-// Public level-11 reference snapshot; collected 2026-11-17. See tools/sync-collection.py.
+// Level-11 snapshot from 2026-11-17, with December 2026 King and Queen tables.
 export const COLLECTION_SOURCE = [
   {
     "slug": "electro-spirit",
@@ -8614,6 +8614,32 @@ export const COLLECTION_SOURCE = [
     "source": "https://www.royaletools.com/cards/skeleton-king"
   },
   {
+    "slug": "barbarian-king",
+    "name": "Barbarian King",
+    "pills": ["Champion", "Troop", "7 elixir"],
+    "tables": {
+      "Barbarian King stats": [
+        {"name":"main","stats":{
+          "Hitpoints":"3520","Damage":"384","Damage per second":"256","Hit speed":"1.5s",
+          "Speed":"Medium","Range (melee)":"Long","Targets":"Ground","Cards until Rage":"4"
+        }},
+        {"name":"Ability","stats":{
+          "Ability cost":"3","Ability cooldown":"Single use","Area damage":"563",
+          "Radius (tiles)":"5.5","Targets":"Air & Ground"
+        }}
+      ],
+      "Barbarian King hidden stats": [
+        {"name":"main","stats":{
+          "First hit speed":"0.5s","Deploy time":"1s","Exact speed":"60","Exact range (tiles)":"1.6",
+          "Sight range (tiles)":"5.5","Collision radius (tiles)":"0.75","Mass":"18","Rage boost":"30%"
+        }},
+        {"name":"Ability","stats":{"Ability cast time":"1.2s","Damage radius (tiles)":"2"}}
+      ]
+    },
+    "sections": {},
+    "source": "https://www.royaletools.com/cards/barbarian-king"
+  },
+  {
     "slug": "archer-queen",
     "name": "Archer Queen",
     "meta": "Archer Queen in Clash Royale is a 5-elixir Champion troop. See its level 11 stats, hidden stats, usage among top Ranked players and most-used decks.",
@@ -8623,6 +8649,31 @@ export const COLLECTION_SOURCE = [
       "5 elixir"
     ],
     "tables": {
+      "Archer Queen Evolution stats": [
+        {"name":"main","stats":{
+          "Hitpoints":"1000","Damage":"232","Damage per second":"193","Hit speed":"1.2s",
+          "Speed":"Medium","Range (tiles)":"5","Targets":"Air & Ground"
+        }},
+        {"name":"Ability","stats":{
+          "Ability cost":"1","Ability cooldown":"Single use","Boosted damage per second":"541",
+          "Invisibility duration":"3.5s","Attack speed boost":"+180%","Self slow":"25%","Sneaky archer boost":"+180%"
+        }},
+        {"name":"Sneaky Archer","stats":{
+          "Count":"2","Hitpoints":"304","Damage":"112","Hit speed":"1.3s",
+          "Speed":"Medium","Range (tiles)":"5","Targets":"Air & Ground"
+        }}
+      ],
+      "Archer Queen Evolution hidden stats": [
+        {"name":"main","stats":{
+          "First hit speed":"0.3s","Deploy time":"1s","Exact speed":"60","Sight range (tiles)":"5.5",
+          "Projectile speed":"800","Collision radius (tiles)":"0.5","Mass":"6"
+        }},
+        {"name":"Ability","stats":{"Ability cast time":"0.933s"}},
+        {"name":"Sneaky Archer","stats":{
+          "First hit speed":"0.4s","Deploy time":"1s","Deploy delay":"0.4s","Exact speed":"60",
+          "Sight range (tiles)":"5.5","Projectile speed":"600","Collision radius (tiles)":"0.5","Mass":"3"
+        }}
+      ],
       "Archer Queen stats": [
         {
           "name": "main",
@@ -8669,7 +8720,7 @@ export const COLLECTION_SOURCE = [
         }
       ]
     },
-    "sections": {},
+    "sections": {"Archer Queen Evolution":["1 Evolution cycle"]},
     "source": "https://www.royaletools.com/cards/archer-queen"
   },
   {

@@ -1334,6 +1334,14 @@ export class ModelView {
   /** Hit flash and status tints. Clones of the shared materials are borrowed only while needed. */
   _look(dt, s, frozen) {
     if (this._flash > 0) this._flash = this._flash > dt ? this._flash - dt : 0;
+    if (!!s.cloaked !== !!this._cloaked) {
+      this._setOwn(false);
+      this._cloaked = !!s.cloaked;
+      const ghost = this._cloaked && material(this.team === 1 ? 'ghost1' : 'ghost0');
+      for (const mesh of this._paint) mesh.material = ghost || material('paint');
+      for (const mesh of this._metal) mesh.material = ghost || material('metal');
+    }
+    if (this._cloaked) return;
     const slowed = !!s.slowed && !frozen, hasted = !!s.hasted && !frozen;
     const need = this._flash > 0 || frozen || slowed || hasted || this.shade !== 1;
     if (need !== this._own) this._setOwn(need);

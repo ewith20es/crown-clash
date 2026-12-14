@@ -11,6 +11,7 @@ import { CARD_BY_ID } from '../data/cards.js';
 import { ARENA, SIM_DT, teamSign, towerPosition, enemyOf, snap, clamp } from '../config.js';
 import { CARD_INFO, UNIT_TRAITS } from './cardinfo.js';
 import { PROFILES } from './profiles.js';
+import { goldenKnightTargets } from '../sim/collection-mechanics.js';
 
 function mulberry32(seed) {
   let a = seed >>> 0 || 1;
@@ -23,7 +24,7 @@ function mulberry32(seed) {
 }
 
 const LANES = [-1, 1];
-const TOWER_ABILITIES = new Set(['archer-queen', 'golden-knight', 'skeleton-king', 'knight', 'mini-pekka', 'musketeer', 'monk', 'goblins', 'berserker']);
+const TOWER_ABILITIES = new Set(['archer-queen', 'skeleton-king', 'knight', 'mini-pekka', 'musketeer', 'monk', 'goblins', 'berserker']);
 
 function newLaneStat() {
   return { threat: 0, defense: 0, airDefense: 0, commitment: 0, air: 0, swarm: 0, heavy: 0,
@@ -77,6 +78,29 @@ export class Bot {
     for (const ability of w.abilities(this.team)) {
       if (!ability.ready) continue;
       const hero = w.getEntity(ability.id);
+      const skill = hero.def.ability;
+      if (skill.family === 'golden-knight') {
+        const path = [...goldenKnightTargets(w, hero)];
+        const useDash = this.p.chainDash
+          ? path.length >= 2 || path[0]?.kind === 'tower'
+          : path.some(v => v.kind === 'unit');
+        if (useDash && w.activateAbility(this.team, hero.id)) break;
+        continue;
+      }
+      if (skill.family === 'barbarian-king') {
+        const z = hero.z - this.s * skill.offset;
+        let value = 0;
+        for (const target of w.entities) {
+          if (!target.alive || target.team !== this.foe || target.kind !== 'unit') continue;
+          if (Math.hypot(target.x - hero.x, target.z - z) - target.radius > skill.radius) continue;
+          value += Math.min(target.hp, skill.damage) + (target.flying ? 150 : 70);
+        }
+        if (value >= 520 && w.activateAbility(this.team, hero.id)) break;
+        continue;
+      }
+      if (hero.type === 'archer-queen-evolution' && w.entities.some(e =>
+        e.alive && e.escortId === hero.escortId && e.state === 'attack' && e.type === 'sneaky-archer')
+        && w.activateAbility(this.team, hero.id)) break;
       const towerHit = this.p.counterpush && hero.state === 'attack' && w.getEntity(hero.targetId)?.kind === 'tower'
         && TOWER_ABILITIES.has(hero.def.ability.family);
       const engaged = w.entities.some(e => e.alive && e.team === this.foe && e.kind === 'unit' && Math.hypot(e.x - hero.x, e.z - hero.z) < 6);

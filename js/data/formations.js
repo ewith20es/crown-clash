@@ -10,6 +10,7 @@ const rings = {
   'minion-horde': [1.341, 180, 1], goblins: [1.08, 135, 1],
 };
 const shapes = {
+  'archer-queen': [[0, 0], [-1.25, 0], [1.25, 0]],
   archers: [[.5, 0], [-.5, 0]], 'wall-breakers': [[.75, 0], [-.75, 0]],
   'skeleton-dragons': [[1.5, 0], [-1.5, 0]],
   'three-musketeers': [[0, -1], [1, 1], [-1, 1]],
@@ -49,6 +50,7 @@ export function cardFormation(card, team, dropX) {
       ({x, z} = fallback[i]);
     }
     const stagger = family === 'skeleton-army' || family === 'skeletons' ? 0 : family === 'goblins' ? .2 : .1;
-    return { unit, x: x * sign * lane, z: z * sign, delay: i * stagger };
+    const delay = family === 'archer-queen' && i ? card.groups[0].delay : i * stagger;
+    return { unit, x: x * sign * lane, z: z * sign, delay };
   });
 }

@@ -102,7 +102,10 @@
 | Golden Knight | 4 | 1 | 1799 | 168 | [Golden Knight](https://www.royaletools.com/cards/golden-knight) |
 | Mighty Miner | 4 | 1 | 2250 | 43 / 172 / 409 | [Mighty Miner](https://www.royaletools.com/cards/mighty-miner) |
 | Skeleton King | 4 | 1 | 2298 | 204 | [Skeleton King](https://www.royaletools.com/cards/skeleton-king) |
+| Barbarian King | 7 | 1 | 3520 | 384 | [Barbarian King](https://www.royaletools.com/cards/barbarian-king) |
 | Archer Queen | 5 | 1 | 1000 | 232 | [Archer Queen](https://www.royaletools.com/cards/archer-queen) |
+| Archer Queen Evolution | 5 | 1 | 1000 | 232 | [Archer Queen Evolution](https://www.royaletools.com/cards/archer-queen) |
+| Sneaky Archer | — | 2 | 304 | 112 | [Sneaky Archer](https://www.royaletools.com/cards/archer-queen) |
 | Goblinstein | 5 | 1 | 721 | 135 | [Goblinstein](https://www.royaletools.com/cards/goblinstein) |
 | Monk | 5 | 1 | 2214 | 140 | [Monk](https://www.royaletools.com/cards/monk) |
 | Boss Bandit | 6 | 1 | 2624 | 245 | [Boss Bandit](https://www.royaletools.com/cards/boss-bandit) |

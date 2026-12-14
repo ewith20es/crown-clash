@@ -8,6 +8,8 @@ import { entityFields } from './match-codec.js';
 // use x/y/z from the server; only the renderer reads drawX/drawY/drawZ.
 const walkAhead = .10;
 const brakeTime = .14;
+// A 1.2 s barrel can still show its entire arc after a half-second stream stall.
+const maxFlightRate = 1.75;
 
 function walkFraction(time, a, span, walking) {
   if (!span || time <= a.time) return 0;
@@ -26,6 +28,7 @@ function effectView(effect) {
 
 export function snapshot(world, team) {
   return {
+    mode: world.mode, names: world.names,
     tick: world.tick, time: world.time, timeLeft: world.timeLeft, phase: world.phase,
     winner: world.winner, endReason: world.endReason,
     players: world.players.map((p, i) => i === team ? p : { stars: p.stars }),
@@ -36,7 +39,63 @@ export function snapshot(world, team) {
   };
 }
 
+function isFlyingSpell(kind, cardId) {
+  return kind === 'seedpod' || kind === 'comet' || cardId === 'shardstorm';
+}
+
 export class OnlineWorld extends World {
+  drawPending = [];
+
+  // Only the visual starts on release. The match decides when a spell hits.
+  previewFlight(seq, team, move) {
+    const { id, spell } = move.deployment;
+    if (!spell?.delay || !isFlyingSpell(spell.kind, id)) return;
+    this.drawPending.push({ seq, team, kind: spell.kind, cardId: id, spell,
+      x: move.x, z: move.z, radius: spell.radius, delay: spell.delay, timeLeft: spell.delay });
+  }
+
+  syncFlights(frame, ack) {
+    const previous = this.drawPending;
+    if (!previous.length && !frame.pending.length) return;
+    const next = this.drawPending = [];
+    if (frame.phase === 'ended') return;
+    for (const effect of frame.pending) {
+      if (!isFlyingSpell(effect.kind, effect.cardId) && effect.kind !== 'tunnel') {
+        next.push(effect);
+        continue;
+      }
+      // Match by impact time so two throws at the same tile (e.g. Mirror)
+      // keep their own arcs. Legacy snapshots round the timer to milliseconds.
+      const endsAt = frame.time + effect.timeLeft;
+      const index = previous.findIndex(old => old.team === effect.team && old.kind === effect.kind &&
+        old.cardId === effect.cardId && old.x === effect.x && old.z === effect.z &&
+        (old.seq ? ack?.accepted && old.seq === ack.seq : Math.abs(old.endsAt - endsAt) < .002));
+      const old = index >= 0 ? previous.splice(index, 1)[0] : null;
+      // A late first sighting can still start at the tower. Subsequent
+      // updates adjust speed while preserving the position already on screen.
+      const duration = effect.kind === 'seedpod' ? effect.delay : effect.timeLeft;
+      const timeLeft = old?.timeLeft ?? Math.min(duration, effect.timeLeft * maxFlightRate);
+      const rate = effect.timeLeft > 0 ? Math.min(maxFlightRate, timeLeft / effect.timeLeft) : 1;
+      next.push({ ...effect, endsAt, timeLeft, rate });
+    }
+    for (const old of previous) {
+      if (old.seq && (!ack || (ack.accepted && old.seq > ack.seq))) next.push(old);
+    }
+  }
+
+  advanceFlights(dt) {
+    for (const effect of this.drawPending) {
+      if (effect.seq) {
+        // Ease towards mid-flight while waiting, reserving the descent for
+        // confirmation. A delayed or rejected input cannot land on its own.
+        const half = effect.delay / 2;
+        effect.timeLeft = half + (effect.timeLeft - half) * Math.exp(-dt / half);
+      } else if (effect.rate !== undefined) {
+        effect.timeLeft = Math.max(0, effect.timeLeft - dt * effect.rate);
+      }
+    }
+  }
+
   abilities(team) {
     return this.onlineAbilities.map(a => a.ready && this.players[team].aether < a.cost ? { ...a, ready: false } : a);
   }
@@ -44,7 +103,7 @@ export class OnlineWorld extends World {
   spend(team, move) {
     const p = this.players[team];
     this.balance = p.aether = Math.max(0, this.balance - move.cost);
-    if (move.card) cycleHand(p, move.handIndex, move.card);
+    if (move.card) cycleHand(p, move.handIndex, move.card, move.cost);
   }
 
   advanceElixir(time) {
@@ -76,7 +135,7 @@ export class OnlineWorld extends World {
     this.elixirPhase = frame.phase;
     for (const move of pending) {
       if (reset) this.balance = Math.max(0, this.balance - move.cost);
-      if (move.card) cycleHand(p, move.handIndex, move.card);
+      if (move.card) cycleHand(p, move.handIndex, move.card, move.cost);
     }
     p.aether = this.balance;
   }
@@ -86,7 +145,8 @@ export class OnlineWorld extends World {
     this.players[team].aether = this.balance;
   }
 
-  apply(frame, alpha = 1) {
+  apply(frame, alpha = 1, ack) {
+    this.syncFlights(frame, ack);
     const gap = frame.time - this.time;
     const resetMotion = this.motionTime === undefined || gap > .5 || frame.time - this.motionTime > .65;
     if (resetMotion) {
@@ -124,11 +184,23 @@ export class OnlineWorld extends World {
     this.entities = entities.map(row => {
       const old = previous.get(row[0]);
       const e = old || {};
+      const wasHidden = old?.state === 'getaway';
       const px = old && old.px + (old.x - old.px) * alpha;
       const py = old && old.py + (old.y - old.py) * alpha;
       const pz = old && old.pz + (old.z - old.pz) * alpha;
       for (let i = 0; i < entityFields.length; i++) e[entityFields[i]] = row[i];
       e.def = UNITS[e.type];
+      // Cannon Cart only gains a lifetime when it becomes a stationary building.
+      // The server already sends lifeMax, including on a mid-match reconnect.
+      if (e.def.transform?.kind === 'building' && e.lifeMax > 0) {
+        e.def = { ...e.def, ...e.def.transform };
+        e.motionPath = null;
+        e.drawX = e.x;
+        e.drawY = e.y;
+        e.drawZ = e.z;
+        e.drawFacing = e.facing;
+        e.drawSpeed = 0;
+      }
       e.kind = e.def.kind;
       e.radius = e.def.radius;
       e.alive = true;
@@ -137,7 +209,14 @@ export class OnlineWorld extends World {
       e.pz = pz ?? e.z;
       if (e.kind === 'unit') {
         const path = e.motionPath ??= [];
-        if (resetMotion) {
+        // A reappearance has no visible path from the previous location.
+        const reappeared = wasHidden && e.state !== 'getaway';
+        if (reappeared) {
+          e.drawX = e.px = e.x;
+          e.drawY = e.py = e.y;
+          e.drawZ = e.pz = e.z;
+        }
+        if (resetMotion || reappeared) {
           path.length = 0;
           e.correctX = e.correctZ = 0;
           e.reconcile = false;
@@ -160,6 +239,7 @@ export class OnlineWorld extends World {
   updateMovement(dt) {
     if (this.motionTime === undefined) return;
     this.elapsedSinceFrame += dt;
+    this.advanceFlights(dt);
     const previousTime = this.motionTime;
     if (this.time > 0) this.motionTime = Math.min(this.time + walkAhead + brakeTime, this.motionTime + dt * this.motionRate);
     if (this.phase === 'ended') this.motionTime = this.time;

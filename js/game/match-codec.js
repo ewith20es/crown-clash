@@ -2,7 +2,7 @@ import { SIM_DT, MATCH, elixirGain } from '../config.js';
 
 // Shared with the original full-snapshot format.
 export const entityFields = ('id type team slot cardId x y z facing hp maxHp shield maxShield active flying state stateTime '
-  + 'deployTime deployLeft attackT targetId frozen stunned slowT hasteT lifeLeft lifeMax speedNow charged rampT beam hop').split(' ');
+  + 'deployTime deployLeft attackT targetId frozen stunned slowT hasteT lifeLeft lifeMax speedNow charged rampT beam hop championState').split(' ');
 const x = entityFields.indexOf('x'), facing = entityFields.indexOf('facing');
 const stateTime = entityFields.indexOf('stateTime');
 const poseScale = 512;
@@ -16,17 +16,27 @@ const effectFields = {
   pending: 'kind team x z radius duration delay timeLeft fromX fromZ targetId cardId'.split(' '),
 };
 
-function effects(world, key) {
+function effects(world, key, timedEffects) {
   return world[key].map(effect => {
     const view = {};
     for (const name of effectFields[key]) {
       const v = effect[name];
-      if (v !== undefined) view[name] = typeof v === 'number' ? Math.round(v * 1000) / 1000 : v;
+      if (v === undefined) continue;
+      // A deadline stays constant across ticks, so the delta encoder can
+      // omit the entire flight or zone until it changes or expires.
+      if (name === 'timeLeft' && timedEffects) view.endMs = Math.round((world.tick * SIM_DT + v) * 1000);
+      else view[name] = typeof v === 'number' ? Math.round(v * 1000) / 1000 : v;
     }
     if (effect.blast) view.blast = { delay: effect.blast.delay };
     if (effect.spell?.evolution) view.spell = { evolution: effect.spell.evolution };
     return view;
   });
+}
+
+function decodeTimers(effects, tick) {
+  if (effects[0]?.endMs === undefined) return effects;
+  // Keep the deadline in the shared baseline, never a frame's countdown.
+  return effects.map(({ endMs, ...effect }) => ({ ...effect, timeLeft: endMs / 1000 - tick * SIM_DT }));
 }
 
 // Impact, spawn and trail coordinates are display-only. Keep damage, health,
@@ -74,7 +84,8 @@ export function encodeUpdate(world, team, meta, serial, before) {
     rows.set(e.id, row);
     const old = before?.rows.get(e.id);
     if (!old) {
-      changes.push([e.id, 0, ...row.slice(1)]);
+      // Omit the optional last field on ordinary spawns. Its delta uses mask bit 31.
+      changes.push([e.id, 0, ...row.slice(1, e.championState ? undefined : -1)]);
       continue;
     }
     let mask = 0;
@@ -100,8 +111,9 @@ export function encodeUpdate(world, team, meta, serial, before) {
   }
   const parts = [team, meta.live, meta.seq, meta.accepted ?? false, meta.cursor,
     world.phase, world.winner, world.endReason, tick + Math.round(world.timeLeft / SIM_DT),
-    p.deck, [p.hand, p.next, p.queue, p.lastCard, p.cycles], balance, world.players.map(v => v.stars),
-    world.stats, world.abilities(team), ...Object.keys(effectFields).map(key => effects(world, key))];
+    p.deck, [p.hand, p.next, p.queue, p.lastCard, p.cycles, p.lastCardCost], balance, world.players.map(v => v.stars),
+    world.stats, world.abilities(team), ...Object.keys(effectFields).map(key => effects(world, key, meta.timedEffects)),
+    world.mode, world.names ?? null, p.chaos ?? null];
   // Mutable world objects must never become the baseline by reference.
   const signatures = parts.map(v => typeof v === 'object' && v !== null ? JSON.stringify(v) : v);
   let mask = 0;
@@ -123,7 +135,12 @@ export function decodeUpdate(wire, before) {
   for (const patch of changes) {
     if (typeof patch === 'number') { rows.delete(-patch); continue; }
     const [id, fields] = patch;
-    if (!fields) { rows.set(id, [id, ...patch.slice(2)]); continue; }
+    if (!fields) {
+      const row = [id, ...patch.slice(2)];
+      if (row.length < entityFields.length) row.push(null);
+      rows.set(id, row);
+      continue;
+    }
     const row = rows.get(id).slice();
     let at = 2;
     for (let i = 1; i < row.length; i++) {
@@ -140,15 +157,17 @@ export function decodeUpdate(wire, before) {
     if (bits & 1) parts[i] = wire[at++];
   }
   const [team, live, seq, accepted, cursor, phase, winner, endReason, endTick, deck,
-    [hand, next, queue, lastCard, cycles], balance, stars, stats, abilities, projectiles, rollers, zones, pending] = parts;
+    [hand, next, queue, lastCard, cycles, lastCardCost = null], balance, stars, stats, abilities, projectiles, rollers, zones, pending,
+    mode = 'normal', names, chaos] = parts;
   const checkpoint = Array.isArray(balance);
   const aether = checkpoint ? balanceAt(balance, tick, phase) : balance;
   const players = stars.map(s => ({ stars: s }));
-  Object.assign(players[team], { team, deck, hand, next, queue, lastCard, cycles, aether });
-  const frame = { tick, time: tick * SIM_DT, timeLeft: (endTick - tick) * SIM_DT, phase, winner, endReason,
+  Object.assign(players[team], { team, deck, hand, next, queue, lastCard, lastCardCost, cycles, aether });
+  if (chaos) players[team].chaos = chaos;
+  const frame = { mode, names, tick, time: tick * SIM_DT, timeLeft: (endTick - tick) * SIM_DT, phase, winner, endReason,
     ...(checkpoint && { elixirCheckpoint: balance }),
     entities: Array.from(rows.values(), row => decodeEntity(row, tick)), players, stats, abilities,
-    projectiles, rollers, zones, pending };
+    projectiles, rollers, zones: decodeTimers(zones, tick), pending: decodeTimers(pending, tick) };
   return { packet: { status: 'match', team, live, seq, accepted, cursor, events: wire[at] ?? [], frame },
     baseline: { serial, rows, parts } };
 }

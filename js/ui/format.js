@@ -72,11 +72,15 @@ export function replaceInDeck(deck, slot, cardId, wildForm) {
   if (!Number.isInteger(slot) || slot < 0 || slot >= deck.length) return null;
   const cur = deck.findIndex(id => CARD_BY_ID[id]?.family === CARD_BY_ID[cardId].family);
   const source = cur < 0 ? cardId : deck[cur];
-  const incoming = formForSlot(source, slot, wildForm);
-  if (!incoming || deck[slot] === incoming) return null;
   const next = deck.slice();
-  if (cur >= 0 && cur !== slot) next[cur] = formForSlot(deck[slot], cur);
-  next[slot] = incoming;
+  if (cur >= 0 && cur !== slot) next[cur] = deck[slot];
+  next[slot] = source;
+  // Resolve the combined slot first. Moving the Queen can change both neighbours.
+  next[2] = formForSlot(next[2], 2, slot === 2 ? wildForm : undefined);
+  for (const i of new Set([0, 1, cur, slot])) {
+    if (i >= 0 && i !== 2) next[i] = formForSlot(next[i], i, i === slot ? wildForm : undefined, next);
+  }
+  if (deck[slot] === next[slot]) return null;
   return isValidDeck(next) ? next : null;
 }
 

@@ -486,7 +486,7 @@ export class Overlay {
 
     for (let i = 0; i < n; i++) {
       const e = E[i];
-      if (!e || e.alive === false) continue;
+      if (!e || e.alive === false || e.state === 'getaway') continue;
       const def = e.def;
       if (!def) continue;
       const maxHp = e.maxHp > 0 ? e.maxHp : 1;

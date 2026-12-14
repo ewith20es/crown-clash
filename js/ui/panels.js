@@ -99,6 +99,8 @@ export class SettingsPanel {
 }
 
 const HOWTO = [
+  { icon: 'sparkle', tone: 'surge', title: 'Choose your mode',
+    text: 'In Chaos, battle pauses for up to 7 seconds. Pick one of two card modifiers or get the left one. Your first pick gains all three effects in round 4. Preview modifiers in card details.' },
   { icon: 'cards', tone: 'surge', title: 'Build with special slots',
     text: 'Drag a card into Evolution, Hero / Champion, or Wild to equip its available form. Hold a collection card to drag on touchscreens. In Wild, use the switch when a card has both forms.' },
   { icon: 'bolt', tone: 'gold', title: 'Evolve and activate abilities',

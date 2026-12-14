@@ -37,6 +37,8 @@ const profiles = {
 
 Object.assign(profiles, {
   'archer-queen':{h:2.1,w:.33,archer:true,crossbow:true,crown:true,hair:0x792ca0},
+  'sneaky-archer':{h:1.55,w:.29,archer:true,veil:true,hair:0x25c4bc},
+  'barbarian-king':{h:2.45,w:.58,barbarian:true,crown:true,ember:true,hair:0x803247},
   'princess':{h:1.7,w:.24,archer:true,crown:true,hair:0x38243f},
   'magic-archer':{h:1.85,w:.28,archer:true,hair:0x4ad0ce},
   'little-prince':{h:1.35,w:.24,musket:true,crown:true},
@@ -240,6 +242,21 @@ function royalTroop(type, team) {
       return part;
     };
     const right = arm('armR', -1), left = arm('armL', 1);
+    if (p.ember) {
+      // Ember Court crest, layered mantle and a matching luminous gauntlet.
+      torso.paint.ball(.78,.22,.5,col(0x71304c),{at:[0,shoulder,0]});
+      for (const sign of [-1,1]) {
+        torso.metal.ball(.34,.2,.42,gold,{at:[sign*w,shoulder,.04]});
+        torso.glow.crystal(.08,.28,col(0xff713c),{at:[sign*w,shoulder+.21,0]});
+      }
+      left.metal.box(.56,.62,.56,col(0x38254d),{at:[w*1.15,h*.45,.2],bevel:.12});
+      for (const y of [.37,.53]) left.metal.cyl(.35,.35,.09,gold,{at:[w*1.15,h*y,.2],seg:8});
+      left.glow.crystal(.15,.32,col(0xff8140),{at:[w*1.15,h*.45,.49],sides:4});
+    }
+    if (p.veil) {
+      headPart.paint.ball(.28,.13,.2,col(0x30315b),{at:[0,head-.12,.1]});
+      headPart.glow.crystal(.055,.16,col(0x89fff4),{at:[0,head+.22,.17]});
+    }
     if (p.shield) left.metal.cyl(.27, .27, .09, steel, { at: [w * 1.2, h * .5, .3], rot: [Math.PI / 2, 0, 0], seg: 12 });
     if (p.knight && p.variant === 'hero' && !p.shield) {
       const outline = [[-.22, .2], [0, .27], [.22, .2], [.19, -.09], [0, -.29], [-.19, -.09]];
@@ -309,6 +326,13 @@ function royalTroop(type, team) {
     }
     cape.rotation.x = -.08-a.move*.18+Math.sin(s.time*5+a.seed)*(.025+a.move*.065);
     cape.rotation.z = Math.sin(a.walk)*.055*a.move;
+    if (s.casting) {
+      const lift = Math.sin(Math.PI * s.casting);
+      armL.rotation.x -= lift * (p.ember ? 2.45 : 1.2);
+      torso.rotation.z += lift * .16;
+      cape.rotation.x -= lift * .74;
+    }
+    if (s.cloaked) cape.rotation.x -= .4 + .14 * Math.sin(s.time*11);
   };
   return v;
 }
