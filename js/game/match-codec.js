@@ -11,8 +11,8 @@ const visualTimers = new Set(['attackT', 'deployLeft', 'lifeLeft', 'speedNow', '
 // Combat payloads, projectile hit lists and spell definitions stay on the server.
 const effectFields = {
   projectiles: 'id kind team x y z px py pz alive'.split(' '),
-  rollers: 'id x z px pz halfWidth traveled dirZ'.split(' '),
-  zones: 'kind team x z radius duration timeLeft'.split(' '),
+  rollers: 'id x z px pz halfWidth traveled dirZ cardId'.split(' '),
+  zones: 'kind team x z radius duration timeLeft cardId'.split(' '),
   pending: 'kind team x z radius duration delay timeLeft fromX fromZ targetId cardId'.split(' '),
 };
 

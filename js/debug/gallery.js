@@ -1,5 +1,6 @@
 // Model gallery for visual review. Not linked from the game; open it by URL:
 //   ?gallery                 every model on a turntable grid, cycling deploy → idle → move → attack
+//   ?gallery=spells          spell props, also available by ID in mixed "only" lists
 //   ?gallery=thumbs          the generated card art
 // Options: page=0  cols=4 rows=3  team=0|1|both  state=cycle|idle|move|attack|deploy|dash
 //          phase=0..1 (freeze the animation at that point)  yaw=0.5  spin=1  only=warden,scout  quality=high
@@ -65,8 +66,11 @@ export async function runGallery(params) {
   const spin = params.has('spin');
   const only = params.get('only');
 
-  let types = Object.keys(UNITS);
-  if (only) types = only.split(',').filter((t) => UNITS[t]);
+  const { ICON_BUILDERS } = await import('../render/models/registry.js');
+  const spells = new Map(CARDS.filter(c => c.spell).map(c => [c.id,c]));
+  const spellPage = params.get('gallery') === 'spells';
+  let types = spellPage ? [...spells.keys()] : Object.keys(UNITS);
+  if (only) types = only.split(',').filter(t => UNITS[t] || spells.has(t));
   const perPage = cols * rows;
   const shown = types.slice(page * perPage, page * perPage + perPage);
   const cellW = 4.6;
@@ -78,23 +82,26 @@ export async function runGallery(params) {
     const cz = (Math.floor(i / cols) - (rows - 1) / 2) * cellD;
     const teams = teamParam === 'both' ? [0, 1] : [Number(teamParam) === 1 ? 1 : 0];
     teams.forEach((team, k) => {
-      const view = models.createEntityView(type, team);
-      const def = UNITS[type];
+      const spell = spells.has(type) && (spellPage || !UNITS[type]);
+      const def = spell ? spells.get(type) : UNITS[type];
+      const view = spell ? { root: ICON_BUILDERS[type](team) } : models.createEntityView(type, team);
       const x = cx + (teams.length > 1 ? (k - 0.5) * 2.1 : 0);
-      view.root.position.set(x, def.flying ? ARENA.FLY_HEIGHT * 0.6 : 0, cz);
+      const floor = spell ? .24 - new THREE.Box3().setFromObject(view.root).min.y : 0;
+      view.root.position.set(x, def.flying ? ARENA.FLY_HEIGHT * 0.6 : floor, cz);
       view.root.rotation.y = yaw;
       stage.scene.add(view.root);
       items.push({ type, def, view, x, z: cz, anim: makeAnim(), label: k === 0 });
     });
   });
 
-  const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 400);
+  const camera = stage.camera;
   const span = Math.max(cols * cellW, rows * cellD * 1.25);
-  camera.position.set(0, span * 0.78, span * 1.05);
-  camera.lookAt(0, 1.0, 0.4);
 
   const resize = () => {
     stage.resize();
+    camera.clearViewOffset();
+    camera.position.set(0, span * 0.78, span * 1.05);
+    camera.lookAt(0, 1.0, 0.4);
     camera.aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
     // keep the whole grid in view on narrow windows
     const need = (cols * cellW + 2) / (rows * cellD + 6);
@@ -117,6 +124,8 @@ export async function runGallery(params) {
     last = now;
     time += dt;
     for (const it of items) {
+      if (spin) it.view.root.rotation.y = yaw + time * 0.6;
+      if (it.def.spell) continue;
       const s = it.anim;
       const def = it.def;
       s.time = time;
@@ -154,10 +163,9 @@ export async function runGallery(params) {
           s.state = 'idle';
         }
       }
-      if (spin) it.view.root.rotation.y = yaw + time * 0.6;
       it.view.update(dt, s);
     }
-    stage.renderer.render(stage.scene, camera);
+    stage.render();
 
     const w = overlay.clientWidth;
     const h = overlay.clientHeight;
@@ -170,9 +178,9 @@ export async function runGallery(params) {
       const sx = (v.x * 0.5 + 0.5) * w;
       const sy = (-v.y * 0.5 + 0.5) * h;
       octx.fillStyle = '#000a';
-      octx.fillText(`${it.type} · ${it.def.height}`, sx + 1, sy + 1);
+      octx.fillText(it.def.name, sx + 1, sy + 1);
       octx.fillStyle = '#fff';
-      octx.fillText(`${it.type} · ${it.def.height}`, sx, sy);
+      octx.fillText(it.def.name, sx, sy);
     }
   }
   requestAnimationFrame(frame);

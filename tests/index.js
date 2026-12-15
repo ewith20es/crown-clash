@@ -11,3 +11,4 @@ import './boss-bandit.test.mjs';
 import './slots.test.mjs';
 import './multiplayer.test.mjs';
 import './chaos.test.mjs';
+import './render.test.mjs';

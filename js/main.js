@@ -202,7 +202,7 @@ class Game {
       this.arena.update(dt, this.time);
       this.fx.update(dt, this.time);
       this.stage.render();
-      this.overlay.draw(this.battle.world, this.battle.alpha, this.time);
+      this.overlay.draw(this.battle.world, this.battle.alpha, this.time, this.battle.views);
       this.failures = 0;
     } catch (err) {
       if (this.failures++ === 0) console.error(err);

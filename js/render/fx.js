@@ -1,9 +1,7 @@
 // Aether Spires — battle effects: particles, projectiles, impacts, beams, lightning, spell
 // telegraphs and zones, status looks (frozen / stunned / slowed / hasted / charged) and debris.
 //
-// Everything is pooled and instanced. Draw calls: glow particles, smoke particles, additive
-// decals, blended decals, light segments (beams + lightning), rock solids, gem solids, ice.
-// Nothing allocates per frame after construction.
+// Effects are pooled and instanced. Each active physical spell prop adds one batch.
 //
 // Contract (driven by js/game/battle.js):
 //   handleEvents(events, world)  every simulation event drained this frame
@@ -12,6 +10,7 @@
 //   update(dt, time)             advance particles and upload instance buffers
 //   reset()                      clear everything between matches
 import * as THREE from 'three';
+import { SpellProps } from './models/royale-extra.js';
 import { TEAMS, UNIT_VISUAL_SCALE, towerPosition, teamSign } from '../config.js';
 
 const GLOW_CAP = 2200;
@@ -70,7 +69,10 @@ const COL = {
   mud: rgb(0x6b4a2c),
   scorch: rgb(0x1c1612),
   mist: rgb(0xd6f1ff),
-  sporeCloud: rgb(0x6f8f3a),
+  poison: rgb(0xff8419),
+  rage: rgb(0xe543ff,1.8),
+  abyss: rgb(0x321039),
+  rose: rgb(0xff2a84,1.95),
   rock: rgb(0x9a8a74),
   rockDark: rgb(0x6c5f50),
   stone: rgb(0xd6c29a),
@@ -288,37 +290,8 @@ function instanced(geo, mat, cap) {
   return mesh;
 }
 
-function barrelMesh() {
-  const profile = [[0,-.86],[.6,-.86],[.65,-.77],[.7,-.56],[.76,-.55],[.78,-.4],
-    [.73,-.38],[.78,0],[.73,.38],[.78,.4],[.76,.55],[.7,.56],[.65,.77],[.6,.86],[0,.86]];
-  const geo = new THREE.LatheGeometry(profile.map(([r,y]) => new THREE.Vector2(r,y)), 14).toNonIndexed();
-  const colors = [], pos = geo.attributes.position;
-  for (let i = 0; i < pos.count; i += 3) {
-    const y = Math.abs((pos.getY(i) + pos.getY(i+1) + pos.getY(i+2)) / 3);
-    const stave = Math.floor(i / (6 * (profile.length - 1)));
-    const hoop = y > .39 && y < .56;
-    const color = new THREE.Color(y > .85 ? 0xd09a5d : hoop ? 0x424e65 : stave % 2 ? 0xe7a650 : 0xba7536);
-    for (let j = 0; j < 3; j++) colors.push(color.r, color.g, color.b);
-  }
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors,3));
-  const material = new THREE.MeshStandardMaterial({ vertexColors:true, roughness:.68, flatShading:true });
-  material.onBeforeCompile = shader => {
-    shader.vertexShader = 'varying vec3 vStave;\n' + shader.vertexShader.replace('#include <begin_vertex>',
-      '#include <begin_vertex>\n vStave = position;');
-    shader.fragmentShader = 'varying vec3 vStave;\n' + shader.fragmentShader.replace('#include <color_fragment>', `
-      #include <color_fragment>
-      if (abs(vStave.y) > .855) {
-        float seam = abs(fract(vStave.x / .30 + .5) - .5);
-        diffuseColor.rgb *= mix(.48, 1., smoothstep(.025, .1, seam));
-      }
-    `);
-  };
-  const mesh = new THREE.InstancedMesh(geo, material, 32);
-  mesh.name = 'airborne-goblin-barrels';
-  mesh.count = 0;
-  mesh.frustumCulled = false;
-  mesh.castShadow = true;
-  return mesh;
+function particleScale(quality) {
+  return quality === 'low' ? .5 : quality === 'medium' ? .8 : 1;
 }
 
 function upload(attr, n) {
@@ -397,8 +370,8 @@ export class Fx {
     this.iceMesh.renderOrder = 4;
     this.iceN = 0;
 
-    this.barrels = barrelMesh();
-    this.root.add(this.decalMix, this.decalAdd, this.smokeMesh, this.rockMesh, this.gemMesh, this.iceMesh, this.barrels,
+    this.props = new SpellProps(this.root);
+    this.root.add(this.decalMix, this.decalAdd, this.smokeMesh, this.rockMesh, this.gemMesh, this.iceMesh,
       this.segMesh, this.glowMesh);
 
     this.time = 0;
@@ -568,7 +541,7 @@ export class Fx {
 
   handleEvents(events, world) {
     if (!events || !events.length) return;
-    this.q = this.stage.quality === 'low' ? 0.5 : 1;
+    this.q = particleScale(this.stage.quality);
     for (let i = 0; i < events.length; i++) {
       try { this.onEvent(events[i], world); } catch (err) {
         if (!this.warned) { this.warned = true; console.warn('[fx] event failed', events[i]?.type, err); }
@@ -667,7 +640,7 @@ export class Fx {
         break;
       case 'spellImpact': this.spellImpact(ev, world, tg); break;
       case 'zone':
-        this.shockwave(ev.x, ev.z, ev.radius, this.zoneColor(ev.kind, ev.team), 0.5, 0.1);
+        this.shockwave(ev.x, ev.z, ev.radius, this.zoneColor(ev.kind, ev.team, ev.cardId), 0.5, 0.1);
         break;
       case 'roll':
         this.puff(ev.x, 0, ev.z, 10, 1.2, 0.8, 1, 0.6, COL.dust, 0.6);
@@ -813,7 +786,38 @@ export class Fx {
 
   spellImpact(ev, world, tg) {
     const x = ev.x, z = ev.z, r = ev.radius || 2;
-    switch (ev.kind) {
+    if (ev.cardId?.startsWith('giant-snowball')) {
+      this.puff(x,.414,z,19,r*.77,1.52,1.1,.948,COL.mist,.79);
+      this.shards(x,.573,z,19,4,.163,COL.ice,.69);
+      this.shockwave(x,z,r,COL.iceDeep);
+      this.decal(this.dT,x,z,r*.61,r,1.79,COL.ice,.58,D_SPLAT,.11,0,0,0,1);
+      return;
+    }
+    if (ev.cardId === 'royal-delivery') {
+      this.puff(x,.191,z,16,r*.72,1.66,1.17,.667,COL.dust);
+      this.debris(x,.65,z,22,5,.195,COL.oak,1.25);
+      this.shockwave(x,z,r,COL.gold);
+      return;
+    }
+    if (ev.cardId === 'vines') {
+      this.shockwave(x,z,r,COL.spore);
+      this.burst(x,.363,z,15,2.821,2,.61,.167,COL.heal,5);
+      return;
+    }
+    const kind = ev.cardId==='zap-evolution'?'jolt':ev.kind;
+    switch (kind) {
+      case 'clone':
+        for (const sign of [-1,1]) this.decal(this.dT,x+sign*.41,z,.14,r,.69,COL.teal,.86,D_RING,.083,.2);
+        this.shards(x,.45,z,23,4,.117,COL.cyan);
+        break;
+      case 'void':
+        this.decal(this.dT,x,z,r,r,.88,COL.abyss,.86,D_SPLAT,.04,0,0,.24,1);
+        this.bolt(this.sT,x,.15,z,x,6.4,z,8,.275,.115,COL.rose,1.34,.42);
+        this.shockwave(x,z,r,COL.rose,.51);
+        break;
+      case 'overclock':
+        this.burst(x,.256,z,28,3.7,2.3,.57,.177,COL.rage,2);
+        break;
       case 'comet':
         this.explosion(x, 0.2, z, r, COL.fire, COL.fireCore);
         this.glow(x, 1, z, 0, 0, 0, 0.35, r * 2, r * 3, COL.fireCore, 1);
@@ -824,13 +828,8 @@ export class Fx {
         this.shockwave(x, z, r * 1.6, COL.warm, 0.7, 0.1, 0.8);
         break;
       case 'shardstorm':
-        for (let k = 0; k < 12 * this.q; k++) {
-          const a = Math.random() * TAU, d = r * Math.sqrt(Math.random());
-          const sx = x + Math.cos(a) * d, sz = z + Math.sin(a) * d;
-          this.solid(this.gT, sx, rand(2.5, 4.5), sz, 0, -22, 0, 0.12, 0.26, 0.12, COL.ice, 0.18, 0, 0);
-          this.burst(sx, 0.2, sz, 3, 2, 1.5, 0.3, 0.12, COL.cyan, 6, 2);
-        }
-        this.decal(this.dT, x, z, r, r, 0.4, COL.cyan, 0.5, D_RING, 0.05, 0.25);
+        this.decal(this.dT,x,z,r,r,.307,COL.warm,.58,D_RING,.048,.137);
+        this.puff(x,.08,z,11,r*.803,.739,.545,.389,COL.dust,.62);
         break;
       case 'stasis':
         this.glow(x, 0.5, z, 0, 0, 0, 0.35, r * 1.2, r * 1.6, COL.ice, 1);
@@ -843,6 +842,7 @@ export class Fx {
         this.puff(x, 0.2, z, 12, r * 0.8, 0.4, 1.4, 0.6, COL.mist, 0.5);
         break;
       case 'jolt':
+        this.bolt(this.sT,x+.13,6,z,x,.28,z,8,.287,.096,COL.electric,1.48,.23);
         this.glow(x, 0.6, z, 0, 0, 0, 0.18, r * 1.1, r * 1.5, COL.yellow, 1);
         for (let k = 0; k < 7; k++) {
           const a = (k / 7) * TAU + rand(-0.3, 0.3);
@@ -871,11 +871,13 @@ export class Fx {
     }
   }
 
-  zoneColor(kind, team) {
+  zoneColor(kind, team, id) {
+    if(id==='earthquake') return COL.warm;
+    if(id==='goblin-curse') return COL.spore;
     switch (kind) {
       case 'stasis': return COL.ice;
-      case 'overclock': return COL.gold;
-      case 'blight': return COL.spore;
+      case 'overclock': return COL.rage;
+      case 'blight': return COL.poison;
       case 'maelstrom': return COL.teal;
       default: return TEAM_GLOW[team === 1 ? 1 : 0];
     }
@@ -884,7 +886,7 @@ export class Fx {
   // ───────────────────────────── per-frame mirror of the world ─────────────────────────────
 
   sync(world, alpha, time) {
-    this.barrels.count = 0;
+    this.props.clear(this.stage.quality);
     this.hN = 0;
     this.dF.n = 0; this.sF.n = 0; this.rF.n = 0; this.gF.n = 0;
     this.iceN = 0;
@@ -892,7 +894,7 @@ export class Fx {
     let dt = this.lastSync < 0 ? 0 : time - this.lastSync;
     if (!(dt >= 0) || dt > 0.1) dt = 0.016;
     this.lastSync = time;
-    this.q = this.stage.quality === 'low' ? 0.5 : 1;
+    this.q = particleScale(this.stage.quality);
     try {
       this.syncProjectiles(world, alpha, time);
       this.syncEntities(world, alpha, time, dt);
@@ -1055,7 +1057,7 @@ export class Fx {
       const r = zn.radius;
       const life = zn.duration > 0 ? zn.timeLeft / zn.duration : 1;
       const fade = Math.min(1, zn.timeLeft / 0.4, (zn.duration - zn.timeLeft) / 0.2 + 0.2);
-      const c = this.zoneColor(zn.kind, zn.team);
+      const c = this.zoneColor(zn.kind, zn.team, zn.cardId);
       switch (zn.kind) {
         case 'gauntlet': {
           const inner = 2, sweep = inner + (r - inner) * ((life * 3) % 1);
@@ -1065,26 +1067,38 @@ export class Fx {
           break;
         }
         case 'overclock':
+          this.decal(this.dF,zn.x,zn.z,r,r,0,COL.rage,.53*fade,D_DISC,.1,0,0,0,1);
+          this.decal(this.dF,zn.x,zn.z,r,r,0,COL.pink,.39*fade,D_SWIRL,.06,0,-time*.73);
           this.decal(this.dF, zn.x, zn.z, r, r, 0, c, 0.65 * fade, D_DASH, 0.06, 0.18, time * 0.15);
           if (Math.random() < dt * 40 * this.q) {
             const a = Math.random() * TAU, d = r * Math.sqrt(Math.random());
             this.glow(zn.x + Math.cos(a) * d, 0.2, zn.z + Math.sin(a) * d, 0, rand(1.5, 2.5), 0, 0.7, 0.12, 0.03, c, 1);
           }
           break;
-        case 'blight':
-          this.decal(this.dF, zn.x, zn.z, r, r, 0, COL.sporeDark, 0.35 * fade, D_DISC, 0.1, 0, 0, 0, 1);
-          this.decal(this.dF, zn.x, zn.z, r, r, 0, c, 0.4 * fade, D_RING, 0.05, 0.1);
-          if (Math.random() < dt * 30 * this.q) {
-            const a = Math.random() * TAU, d = r * Math.sqrt(Math.random());
-            this.smoke(zn.x + Math.cos(a) * d, rand(0.1, 0.8), zn.z + Math.sin(a) * d, rand(-0.2, 0.2), rand(0.1, 0.4), rand(-0.2, 0.2),
-              rand(1.2, 2), 0.5, 1.1, Math.random() < 0.5 ? COL.sporeCloud : COL.sporeDark, 0.45 * fade, 0, 0.5);
-          }
-          if (Math.random() < dt * 12 * this.q) {
-            const a = Math.random() * TAU, d = r * Math.random();
-            this.glow(zn.x + Math.cos(a) * d, 0.3, zn.z + Math.sin(a) * d, 0, 0.6, 0, 0.9, 0.09, 0.02, COL.spore, 1);
+        case 'blight': {
+          const quake = zn.cardId==='earthquake', curse = zn.cardId==='goblin-curse';
+          const tint = quake?COL.dustDark:curse?COL.sporeDark:COL.poison;
+          this.decal(this.dF,zn.x,zn.z,r,r,0,tint,.69*fade,D_DISC,.1,0,0,0,1);
+          this.decal(this.dF,zn.x,zn.z,r,r,0,c,.524*fade,D_RING,.055,.12);
+          if(quake) {
+            const pulse = Math.sin(time*22);
+            this.props.draw('earthquake',zn.x,.147,zn.z,0,.149,0,r*(.924+.039*pulse)*fade);
+            if(Math.random()<dt*24*this.q) this.debris(zn.x+rand(-.6,.6)*r,.18,zn.z+rand(-.6,.6)*r,3,1.35,.156,COL.rockDark,.648);
+          } else {
+            const n = curse?5:4;
+            for (let k = 0;k<n;k++) {
+              const a = TAU*k/n+.334*time;
+              const off = r*(.573+.14*Math.sin(k+time*2));
+              const x = zn.x+Math.cos(a)*off, z = zn.z+Math.sin(a)*off;
+              if(curse) this.props.draw('goblin-curse',x,.476+Math.sin(time*4+k)*.18,z,0,-a,0,.431*fade);
+              else this.head(x,.36+Math.sin(time*4+k)*.227,z,.476,c,.73*fade);
+              if(Math.random()<dt*6*this.q) this.smoke(x,.19,z,0,.526,0,1.16,.652,1.19,tint,.54*fade);
+            }
           }
           break;
+        }
         case 'maelstrom': {
+          this.props.draw('maelstrom',zn.x,.12,zn.z,0,-time*7,0,1.183*fade);
           this.decal(this.dF, zn.x, zn.z, r, r, 0, c, 0.6 * fade, D_SWIRL, 0.04, 0, time * 1.2);
           const n = (dt * 50 * this.q) | 0;
           for (let k = 0; k < n + (Math.random() < (dt * 50 * this.q) % 1 ? 1 : 0); k++) {
@@ -1116,11 +1130,11 @@ export class Fx {
       const ro = list[i];
       const z = ro.pz + (ro.z - ro.pz) * alpha;
       const x = ro.px !== undefined ? ro.px + (ro.x - ro.px) * alpha : ro.x;
-      const rad = Math.min(1.35, (ro.halfWidth || 1.5) * 0.73);
-      const roll = (ro.traveled || 0) / rad * (ro.dirZ || 1);
-      this.frameSolid(this.rF, x, rad * 0.9, z, roll, 0, 0, ro.halfWidth * 0.95, rad, rad, COL.rock);
-      this.frameSolid(this.rF, x + ro.halfWidth * 0.5, rad * 0.6, z, roll * 1.3, 1, 0, rad * 0.6, rad * 0.6, rad * 0.6, COL.rockDark);
-      this.frameSolid(this.rF, x - ro.halfWidth * 0.5, rad * 0.6, z, roll * 1.2, 2, 0, rad * 0.6, rad * 0.6, rad * 0.6, COL.rockDark);
+      const barrel = ro.cardId?.startsWith('barbarian-barrel') ?? (ro.halfWidth<1.5);
+      const rad = barrel ? .76 : .59;
+      const roll = ((ro.traveled||0)-Math.abs(ro.z-z))/rad*(ro.dirZ||1);
+      this.props.draw(barrel?'barbarian-barrel':'rockslide',x,rad+.048,z,roll);
+      if(ro.cardId==='barbarian-barrel-hero') this.head(x,rad,z,2.73,COL.gold,.56);
       if (Math.random() < dt * 30 * this.q) {
         this.smoke(x + rand(-ro.halfWidth, ro.halfWidth), 0.2, z - (ro.dirZ || 1) * rad, rand(-0.5, 0.5), rand(0.4, 1), -(ro.dirZ || 1) * rand(0.5, 1.5),
           rand(0.7, 1.1), 0.4, 0.9, COL.dust, 0.55, 0, 1.2);
@@ -1173,6 +1187,10 @@ export class Fx {
         case 'strike': {
           const e = world.getEntity(p.targetId);
           const x = e ? e.x : p.x, z = e ? e.z : p.z;
+          if(p.cardId==='vines'){
+            this.props.draw('vines',x,.12,z,0,time*3,0,1.396);
+            break;
+          }
           this.decal(this.dF, x, z, 0.9, 0.9, 0, COL.violet, 0.8, D_DASH, 0.15, 0.3, time * 0.6);
           break;
         }
@@ -1183,20 +1201,29 @@ export class Fx {
           const r = p.radius || 1.5;
           this.decal(this.dF, p.x, p.z, r, r, 0, tg, 0.45 + 0.35 * prog, D_DASH, 0.05, 0.08 + 0.2 * prog, time * 0.1);
           if (p.kind === 'comet') {
-            const s = teamSign(p.team);
-            const sx = p.x - 3, sy = 16, sz = p.z + 7 * s;
-            const t = prog * prog;
-            const x = sx + (p.x - sx) * t, y = sy + (0.4 - sy) * t, z = sz + (p.z - sz) * t;
             const icy = p.cardId?.startsWith('giant-snowball');
-            const color = icy ? COL.ice : COL.fire;
-            this.frameSolid(this.rF, x, y, z, time * 5, time * 3, 0, .96, .9, .96, icy ? COL.ice : COL.rockDark);
-            this.head(x, y, z, 2.35, color);
-            this.head(x, y, z, 1.1, icy ? COL.white : COL.fireCore);
-            for (let k = 0; k < 3; k++) {
-              this.glow(x + rand(-0.3, 0.3), y + rand(-0.3, 0.3), z + rand(-0.3, 0.3), rand(-0.5, 0.5), rand(0, 1), rand(-0.5, 0.5),
-                0.45, 0.9, 0.12, icy ? COL.ice : Math.random() < 0.5 ? COL.fire : COL.ember, 1);
+            const crate = p.cardId==='royal-delivery', rocket = p.cardId==='rocket';
+            const origin = towerPosition(p.team,'citadel');
+            const dx = p.x-origin.x, dz = p.z-origin.z;
+            const x = crate?p.x:origin.x+dx*prog, z = crate?p.z:origin.z+dz*prog;
+            // Use the pending countdown for both position and tangent, including re-timed online flights.
+            const lift = rocket?19:11;
+            const y = crate ? .79+13*(1-prog*prog):.57+(1-prog)*(4.52+lift*prog);
+            const pitch = Math.atan2(Math.hypot(dx,dz),lift*(1-2*prog)-4.52);
+            if(crate) {
+              this.props.draw('royal-delivery',x,y,z,0,prog*2.31);
+              this.decal(this.dF,x,z,.62,r*(.27+.55*prog),0,COL.scorch,.54,D_DISC,.1,0,0,0,1);
+            } else {
+              const id = icy?'giant-snowball':rocket?'rocket':'comet';
+              this.props.draw(id,x,y,z,icy?prog*9:pitch,Math.atan2(dx,dz),0,rocket?1.15:1);
+              const c = icy?COL.ice:COL.fire;
+              this.head(x,y,z,icy?1.69:2.19,c,icy ? .239 : rocket ? .283 : .613);
+              const trail = this.stage.quality==='low'?1:this.stage.quality==='high'?4:2;
+              for (let k = 0;k<trail;k++) {
+                this.glow(x+rand(-.24,.24),y+rand(-.22,.22),z+rand(-.24,.24),0,.391,0,.32,.626,.08,c,.683);
+              }
+              if(Math.random()<.81*this.q) this.smoke(x,y,z,0,.56,0,.78,.434,1.01,icy?COL.mist:COL.smoke,.51);
             }
-            if (Math.random() < 0.6) this.smoke(x, y, z, 0, 0.5, 0, 1.2, 0.5, 1.2, COL.smoke, 0.45, 0, 0.8);
           } else if (p.kind === 'seedpod') {
             const c = towerPosition(p.team, 'citadel');
             const z = c.z + (p.z - c.z) * prog;
@@ -1205,32 +1232,40 @@ export class Fx {
             for (let j = 0; j < count; j++) {
               const targetX = j === 0 ? p.x : -p.x;
               const x = c.x + (targetX - c.x) * prog;
-              if (this.barrels.count < this.barrels.instanceMatrix.count) {
-                _p.set(x, y, z);
-                _q.setFromEuler(_e.set(prog * 8, Math.atan2(targetX - c.x, p.z - c.z), .48));
-                _m.compose(_p, _q, _s.setScalar(1.22));
-                this.barrels.setMatrixAt(this.barrels.count++, _m);
-              }
-              this.head(x, y, z, 2.25, tg, .34);
+              this.props.draw('seedpod',x,y,z,prog*8,Math.atan2(targetX-c.x,p.z-c.z),.48,1.17);
+              this.head(x, y, z, 2.25, count>1?COL.violet:tg, count>1 ? .694 : .34);
               this.glow(x, y, z, 0, .3, 0, .34, .47, .07, tg, .8);
             }
-            this.barrels.instanceMatrix.needsUpdate = true;
           } else if (p.cardId === 'shardstorm') {
-            for (let j = 0; j < 7; j++) {
-              const angle = j * 2.4, spread = Math.sqrt(j / 7) * r;
+            const arrows = Math.ceil(12*this.q);
+            for (let j = 0; j < arrows; j++) {
+              const angle = j * 2.4, spread = Math.sqrt(j / arrows) * r;
               const x = p.x + Math.cos(angle) * spread;
               const z = p.z + Math.sin(angle) * spread + (1 - prog) * 3 * teamSign(p.team);
               const y = .4 + (1 - prog) * 8;
-              this.seg(this.sF, x, y, z, x, y + 1.5, z + .6 * teamSign(p.team), .055, COL.warm, 1);
-              this.frameSolid(this.gF, x, y, z, .36 * teamSign(p.team), 0, 0, .17, .22, .17, COL.metal);
+              this.props.draw('shardstorm',x,y,z,Math.PI+.36*teamSign(p.team));
             }
+          } else if (p.kind === 'graveyard') {
+            this.decal(this.dF,p.x,p.z,r,r,0,COL.abyss,.559,D_DISC,.1,0,0,0,1);
+            this.decal(this.dF,p.x,p.z,r,r,0,COL.violet,.69,D_SWIRL,.05,0,time*.29);
+            for (let j = 0;j<5;j++) {
+              const a = TAU*j/5+.39;
+              this.props.draw('graveyard',p.x+Math.cos(a)*r*.814,.11,p.z+Math.sin(a)*r*.814,0,-a,.16*Math.sin(j+time),.769);
+            }
+          } else if (p.kind === 'void') {
+            this.props.draw('void',p.x,1.758+Math.sin(time*4)*.21,p.z,0,time*2,0,.96);
+            this.decal(this.dF,p.x,p.z,r,r,0,COL.abyss,.758,D_DISC,.1,0,0,0,1);
+            this.decal(this.dF,p.x,p.z,r,r,0,COL.rose,.688,D_SWIRL,.04,0,-time*.65);
+          } else if (p.kind === 'vines') {
+            this.props.draw('vines',p.x,.1,p.z,0,time*4,0,1.2*prog);
+          } else if (p.cardId==='zap-evolution'||p.kind==='jolt') {
+            this.head(p.x,1,p.z,1.157,COL.electric,.79);
+            this.bolt(this.sF,p.x,4,p.z,p.x,.15,p.z,6,.22,.046,COL.electric,.87);
+          } else if (p.kind==='clone'||p.kind==='stasis'||p.kind==='overclock'||p.kind==='blight') {
+            const id = p.cardId==='earthquake'||p.cardId==='goblin-curse'?p.cardId:p.kind;
+            this.props.draw(id,p.x,.52+3.268*(1-prog),p.z,0,time*3,prog*1.37,.842);
           } else if (p.kind === 'skyfork' && Math.random() < dt * 6) {
             this.bolt(this.sT, p.x + rand(-r, r), 12, p.z + rand(-r, r), p.x + rand(-r, r), 9, p.z + rand(-r, r), 4, 0.6, 0.03, COL.violet, 0.8, 0.12);
-          } else if (p.kind === 'stasis' || p.kind === 'shardstorm') {
-            if (Math.random() < dt * 20 * this.q) {
-              const a = Math.random() * TAU, d = r * Math.sqrt(Math.random());
-              this.glow(p.x + Math.cos(a) * d, 3.5, p.z + Math.sin(a) * d, 0, -4, 0, 0.6, 0.12, 0.04, COL.ice, 1);
-            }
           }
           break;
         }
@@ -1430,7 +1465,7 @@ export class Fx {
   }
 
   reset() {
-    this.barrels.count = 0;
+    this.props.clear(this.stage.quality);
     this.glowP.clear();
     this.smokeP.clear();
     this.hN = 0;
@@ -1443,8 +1478,9 @@ export class Fx {
   }
 
   dispose() {
+    this.props.dispose();
     this.stage.scene.remove(this.root);
-    for (const m of [this.glowMesh, this.smokeMesh, this.decalAdd, this.decalMix, this.segMesh, this.rockMesh, this.gemMesh, this.iceMesh, this.barrels]) {
+    for (const m of [this.glowMesh, this.smokeMesh, this.decalAdd, this.decalMix, this.segMesh, this.rockMesh, this.gemMesh, this.iceMesh]) {
       m.geometry.dispose();
       m.material.dispose();
     }

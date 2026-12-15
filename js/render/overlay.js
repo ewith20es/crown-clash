@@ -392,11 +392,11 @@ export class Overlay {
 
   // ───────────────────────────── frame ─────────────────────────────
 
-  draw(world, alpha, time) {
+  draw(world, alpha, time, views) {
     const ctx = this.ctx;
     if (!ctx) return;
     try {
-      this._draw(ctx, world, alpha, time);
+      this._draw(ctx, world, alpha, time, views);
     } catch (err) {
       this._warn(err);
     }
@@ -408,7 +408,7 @@ export class Overlay {
     console.warn('[overlay] HUD overlay error', err);
   }
 
-  _draw(ctx, world, alpha, time) {
+  _draw(ctx, world, alpha, time, views) {
     const t = Number.isFinite(time) ? time : this._time;
     let dt = t - this._time;
     this._time = t;
@@ -433,7 +433,7 @@ export class Overlay {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.globalAlpha = 1;
 
-    this._gather(world, a, dt, t);
+    this._gather(world, a, dt, t, views);
     this._drawBars(ctx);
     this._drawTowers(ctx);
     this._drawFuses(ctx, world, a);
@@ -462,7 +462,7 @@ export class Overlay {
   }
 
   /** Projects every entity that needs a HUD element into the frame batches. */
-  _gather(world, alpha, dt, time) {
+  _gather(world, alpha, dt, time, views) {
     const E = world.entities;
     const n = E.length;
     this._ensure(n);
@@ -508,7 +508,7 @@ export class Overlay {
       const x = e.drawX ?? e.px + (e.x - e.px) * alpha;
       const y = e.drawY ?? e.py + (e.y - e.py) * alpha;
       const z = e.drawZ ?? e.pz + (e.z - e.pz) * alpha;
-      const vh = (def.height || 1.4) * (e.kind === 'unit' ? UNIT_VISUAL_SCALE : 1);
+      const vh = (views?.get(e.id)?.view.height || def.height || 1.4) * (e.kind === 'unit' ? UNIT_VISUAL_SCALE : 1);
       stage.worldToScreen(x, y + vh + 0.35, z, p);
       if (p.behind) continue;
       const sx = p.x;

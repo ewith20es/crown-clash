@@ -103,6 +103,22 @@ import { UNITS } from '../../data/cards.js';
 const TAU = Math.PI * 2;
 const EPS = 1e-6;
 
+// The game owns one stage. Its preset applies when baking new models, including
+// prewarmed decks, deploy ghosts and spell meshes. Never mutate live geometry.
+let modelQuality = 'medium';
+export function setModelQuality(quality) {
+  modelQuality = quality;
+}
+
+// Preserve hard edges, polygon counts on fittings and all silhouette features.
+// Only sample curved surfaces more sparsely or finely.
+function curveSteps(n, min) {
+  if (n <= min) return n;
+  if (modelQuality === 'low') return Math.max(min, Math.round(n * .7));
+  if (modelQuality === 'high' && n >= 8) return Math.round(n * 1.2);
+  return n;
+}
+
 /** Colour multiplier baked into every 'glow' vertex so glow parts bloom. */
 export const GLOW_BOOST = 1.9;
 /** Seconds a hit flash lasts. */
@@ -794,12 +810,12 @@ export class PartBuilder {
   // ── primitives ──
 
   sphere(r, c, o = {}) {
-    return this._emit(latheData(sphereProfile(r, o.rings || 6), o.seg || 10, 0, false), c, o);
+    return this._emit(latheData(sphereProfile(r, curveSteps(o.rings || 6, 4)), curveSteps(o.seg || 10, 6), 0, false), c, o);
   }
 
   /** Ellipsoid with radii rx, ry, rz. */
   ball(rx, ry, rz, c, o = {}) {
-    const d = latheData(sphereProfile(1, o.rings || 6), o.seg || 10, 0, false);
+    const d = latheData(sphereProfile(1, curveSteps(o.rings || 6, 4)), curveSteps(o.seg || 10, 6), 0, false);
     return this._emit(d, c, o, [rx, 0, 0, 0, 0, ry, 0, 0, 0, 0, rz, 0]);
   }
 
@@ -842,12 +858,12 @@ export class PartBuilder {
       xy, dy, zy, (p0[1] + p1[1]) / 2,
       xz, dz, zz, (p0[2] + p1[2]) / 2,
     ];
-    return this._emit(latheData(capsuleProfile(r0, r1, len, o.rings || 3), o.seg || 8, 0, false), c, o, pre);
+    return this._emit(latheData(capsuleProfile(r0, r1, len, curveSteps(o.rings || 3, 2)), curveSteps(o.seg || 8, 6), 0, false), c, o, pre);
   }
 
   /** Ring around the Y axis: R = ring radius, r = thickness radius. o.arc < 2π leaves a gap. */
   torus(R, r, c, o = {}) {
-    return this._emit(torusData(R, r, o.seg || 14, o.tube || 6, o.arc !== undefined ? o.arc : TAU), c, o);
+    return this._emit(torusData(R, r, curveSteps(o.seg || 14, 8), curveSteps(o.tube || 6, 4), o.arc !== undefined ? o.arc : TAU), c, o);
   }
 
   /** Surface of revolution around Y from [[r, y], ...] listed bottom → top. Open ends are capped. */
@@ -1116,6 +1132,7 @@ const modelCache = new Map();
  * { key, parts, byName, height, extent, tris, draws }.
  */
 export function defineModel(key, build) {
+  key += ':' + modelQuality;
   let def = modelCache.get(key);
   if (!def) {
     const m = new ModelMaker();
@@ -1317,7 +1334,8 @@ export class ModelView {
     const sh = this.shadow;
     if (sh) {
       const r = this._shadowR * shadowK;
-      sh.position.y = SHADOW_Y - this.root.position.y;   // stays on the ground under flyers
+      // Troop roots are scaled in battle. Cancel that scale when projecting down to the floor.
+      sh.position.y = (SHADOW_Y - this.root.position.y) / this.root.scale.y;
       sh.scale.set(r, 1, r);
     }
 

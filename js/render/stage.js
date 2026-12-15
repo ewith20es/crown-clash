@@ -7,6 +7,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { fitBattle, menuDistance } from './env/camfit.js';
 import { LIGHT, SKY, SUN_DIR } from './env/palette.js';
+import { setModelQuality } from './models/kit.js';
 
 export const QUALITY_LEVELS = ['low', 'medium', 'high'];
 
@@ -180,6 +181,7 @@ export class Stage {
   setQuality(q) {
     if (!QUALITY[q]) q = 'high';
     this.quality = q;
+    setModelQuality(q);
     this._nextShadowUpdate = 0;
     const Q = QUALITY[q];
     const sun = this.sun;

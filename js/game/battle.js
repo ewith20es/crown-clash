@@ -239,6 +239,7 @@ export class Battle {
         for (const group of c.groups || []) addType(group.unit);
         if (c.unit) addType(c.unit);
         if (c.spell && c.spell.unit) addType(c.spell.unit);
+        if (c.spell) this.fx.props.prepare(c.baseId || c.id);
       }
     }
     const scene = this.stage.scene;

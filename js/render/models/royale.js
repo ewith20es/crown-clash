@@ -1,7 +1,9 @@
 // Royal arena models. The Desktop rig still owns movement, attacks, deployment,
 // hit flashes, freeze/haste states, shadows and disposal.
-import { registerUnit } from './registry.js';
+import { registerUnit, baseModel } from './registry.js';
 import { defineModel, unitView, teamPalette, col, walkLegs, swing, pose, aimLocal } from './kit.js';
+import { faceModel } from './faces.js';
+import { turretTube, drill, goblinHead, barrel, skull, ink, iron, brass, ivory, bark } from './details.js';
 import { UNITS } from '../../data/cards.js';
 
 const skin = col(0xf6c18b), steel = col(0xaebed0), dark = col(0x23344c);
@@ -12,22 +14,22 @@ const profiles = {
   scout: { h: 1.4, w: .24, archer: true },
   colossus: { h: 2.7, w: .66, giant: true },
   longshot: { h: 1.75, w: .28, musket: true },
-  breaker: { h: 1.7, w: .37, pekka: true },
+  breaker: { mini:true, h: 1.7, w: .37, pekka: true },
   mite: { h: .95, w: .16, skeleton: true },
   goblin: { h: 1.1, w: .21, goblin: true },
   speargoblin: { h: 1.1, w: .21, goblin: true, spear: true },
   barbarian: { h: 1.65, w: .34, barbarian: true },
   wizard: { h: 1.75, w: .29, wizard: true },
   valkyrie: { h: 1.75, w: .34, valkyrie: true },
-  royalgiant: { h: 2.7, w: .66, giant: true, musket: true },
-  glimmer: { h: 1.85, w: .4, barbarian: true, knight: true },
+  royalgiant: { royal:true, hair:0xde701e, h: 2.7, w: .66, giant: true, musket: true },
+  glimmer: { elite:true, h: 1.85, w: .4, barbarian: true, knight: true },
   sage: { h: 1.9, w: .4, executioner: true, valkyrie: true },
   gyrolancer: { h: 2.4, w: .35, knight: true, spear: true, mount: 'horse' },
-  ramhorn: { h: 2, w: .35, barbarian: true, mount: 'hog' },
+  ramhorn: { h: 2.11, w: .37, rider:true, hair:0x281934, skin:0xab5933, mount: 'hog' },
   prismguard: { h: 1.25, w: .22, skeleton: true, spear: true, shield: true },
-  boilerback: { h: 2.6, w: .55, skeleton: true, bomb: true },
-  frostsnail: { h: 1.7, w: .28, wizard: true, ice: true },
-  bloomtender: { h: 1.8, w: .29, healer: true, barbarian: true },
+  boilerback: { big:true, h: 2.6, w: .55, skeleton: true, bomb: true },
+  frostsnail: { hair:0x62d9ff, h: 1.7, w: .28, wizard: true, ice: true },
+  bloomtender: { hair:0xffcb4a, h: 1.8, w: .29, healer: true, barbarian: true },
   gearwright: { h: 1.8, w: .29, wizard: true, witch: true },
   shardlynx: { h: 1.6, w: .27, bandit: true },
   titan: { h: 2.8, w: .6, pekka: true, mega: true },
@@ -70,118 +72,166 @@ Object.assign(profiles, {
   'mother-witch':{h:1.75,w:.32,witch:true,wizard:true},
   'bowler':{h:2.3,w:.6,giant:true,bomb:true,bowler:true,skin:0x8571b9},
 });
-for(const [id,u] of Object.entries(UNITS)){
-  if(u.variant&&profiles[u.family])profiles[id]={...profiles[u.family],variant:u.variant};
-  else if(u.variant&&profiles[u.model])profiles[id]={...profiles[u.model],variant:u.variant};
+Object.assign(profiles,{
+  'royal-ghost':{h:1.94,w:.38,ghost:true,crown:true,skin:0xacfffe,hair:0xaff6fc},
+  'electro-wizard':{h:1.75,w:.31,zap:true,wizard:true,hair:0x27234d},
+  'wall-breakers':{h:1.14,w:.22,skeleton:true,barrel:true},
+  'wall-breaker-runner':{h:1.11,w:.21,skeleton:true,cap:true},
+  'skeleton-general':{h:1.41,w:.26,skeleton:true,crown:true,shield:true},
+  'goblin-demolisher':{h:1.45,w:.3,goblin:true,bomb:true,pack:true},
+  'goblin-demolisher--kamikaze-form':{h:1.45,w:.3,goblin:true,barrel:true},
+  'goblin-cage--goblin-brawler':{h:1.8,w:.48,goblin:true,brawler:true},
+  'suspicious-bush--bush-goblin':{h:1.28,w:.26,goblin:true,bush:true},
+  'ram-rider':{h:2.23,w:.35,rider:true,mount:'ram',skin:0x9d5436,hair:0xf9efe0},
+  'ram-rider--rider':{h:1.69,w:.31,rider:true,skin:0x9d5436,hair:0xf9efe0},
+  'spirit-empress-ground':{h:1.91,w:.32,crown:true,wizard:true,hair:0x773dba,spirit:true},
+  'ability-guardian':{h:2,w:.44,knight:true,golden:true,shield:true},
+  'ability-tombstone-giant':{...profiles.boilerback,cap:true},
+  'ability-skeletrooper':{...profiles.mite,cap:true},
+  'ability-decoy':{...profiles['magic-archer'],ghost:true},
+});
+for (const [id,params] of Object.entries({
+  'mighty-miner':{auger:true,hair:0xd56924},'boss-bandit':{boss:true},'dark-prince':{dark:true},
+  'little-prince':{crossbow:true,hair:0x553829},'goblinstein':{scientist:true},'goblinstein--monster':{monster:true},
+  'hunter':{hunter:true,hair:0x472438},'firecracker':{flame:true,hair:0xf35598},'fisherman':{fisher:true,hair:0xf09036},
+  'lumberjack':{lumber:true,hair:0xd26120},'night-witch':{night:true},'mother-witch':{mother:true,hair:0xf6e3dc},
+  'goblin-giant':{basket:true},'rascals':{rascal:true,hair:0x61322a},'berserker':{hair:0xfb6436},
+  'monk':{hair:0xdcd4c8},'golden-knight':{hair:0xffbf35},'royal-recruits':{dark:true}
+}))Object.assign(profiles[id],params);
+for (const [id,u] of Object.entries(UNITS)) {
+  if (!u.variant) continue;
+  const profile = profiles[id] ?? profiles[baseModel(u)];
+  if (profile) profiles[id] = { ...profile, variant:u.variant };
 }
 
 function royalTroop(type, team) {
   const p = profiles[type], { h, w } = p;
   const def = defineModel(`royale:${type}:${team}`, m => {
-    const pal = teamPalette(team), face = p.skeleton ? bone : p.goblin ? col(0x7dc94b) : p.skin?col(p.skin):skin;
+    const pal = teamPalette(team), face = p.skeleton ? bone : p.goblin ? col(0x7dc94b) : p.skin ? col(p.skin) : skin;
     const plate = p.golden || p.variant === 'hero' ? gold : p.variant === 'evolution' ? col(0x574a78) : steel;
-    const bodyColor = p.pekka ? dark : p.barbarian ? skin : p.giant ? leather : p.skeleton ? bone : p.knight ? (p.golden?gold:steel) : pal.main;
-    const hip = h * .28, shoulder = h * .64, head = h * .82;
-    const legR = m.part('legR', { pivot: [-w * .5, hip, 0] });
-    legR.paint.limb([-w * .5, hip, 0], [-w * .6, h * .1, 0], w * .28, w * .26, p.skeleton ? bone : leather);
-    legR.paint.box(w * .62, h * .12, w * .95, p.skeleton ? bone : leather, { at: [-w * .6, h * .06, w * .15], bevel: .035 });
-    m.part('legL', { pivot: [w * .5, hip, 0], copy: 'legR' });
+    const bodyColor = p.pekka ? iron : p.rider||p.brawler ? face : p.skeleton ? bone : p.healer ? ivory :
+      p.ghost ? 0x73cbe1 : p.barbarian ? face : p.giant ? leather : p.knight ? plate :
+      p.witch||p.bandit||p.executioner ? 0x49285d : p.archer ? 0x43896d : pal.main;
+    const hip = h * (p.mount ? .4 : .29), shoulder = h * .627, head = h * .832;
+    const boot = p.skeleton ? bone : p.pekka ? iron : p.ghost ? 0x62cbe1 : leather;
+    for (const side of [-1,1]) {
+      const start = side*w*.5, end = side*w*(p.mount ? 1.25 : .59);
+      const leg = m.part(side<0?'legR':'legL',{pivot:[start,hip,0]}).paint;
+      leg.limb([start,hip,0],[end,h*(p.mount ? .266 : .107),0],w*.335,w*.29,p.skeleton?bone:p.pekka?iron:pal.dark);
+      leg.box(w*.81,h*.147,w*1.13,boot,{at:[end,h*(p.mount ? .253 : .076),w*.19],bevel:w*.144,c2:p.skeleton?0xc1b094:ink});
+      if (!p.skeleton) leg.cyl(w*.401,w*.36,h*.068,p.pekka?steel:0x96532d,{at:[end,h*(p.mount ? .3 : .15),0],seg:9});
+    }
     const torso = m.part('torso', { pivot: [0, hip, 0] });
     let b = torso.paint;
     if (p.mount) {
-      const animal = p.mount === 'hog' ? col(0xb96d54) : leather;
+      const hog = p.mount==='hog', ram = p.mount==='ram', animal = hog?0xae5941:ram?ivory:p.dark?iron:0xb57344;
       b.ball(.5, .4, .83, animal, { at: [0, .55, .1] });
       b.ball(.32, p.mount === 'hog' ? .3 : .55, .35, animal, { at: [0, .8, .72] });
-      b.ball(.26, .2, .12, p.mount === 'hog' ? pink : dark, { at: [0, .73, 1.05] });
+      b.ball(.271,.19,.158,hog?0xe68a78:dark,{at:[0,.751,1.043]});
+      b.torus(.417,.068,pal.main,{at:[0,.57,.29],rot:[1.46,0,0],scale:[1.19,1,1]});
+      b.tube([[0,.621,-.65],[0,.81,-.92],[0,.46,-1.09]],[.071,.12,.024],hog?pink:ink);
+      if (!hog) b.ball(.156,.39,.36,pal.main,{at:[0,1.14,.57],c2:pal.dark});
+      for (const s of [-1,1]) {
+        b.sphere(.048,ink,{at:[s*.1,.77,1.18],seg:7});
+        if (hog) b.cone(.072,.234,ivory,{at:[s*.241,.753,1.1],rot:[.32,0,-s*.31]});
+        if (ram) b.torus(.18,.082,brass,{at:[s*.307,1.08,.734],rot:[0,0,1.57]});
+        b.ball(.084,.087,.063,ivory,{at:[s*.218,.93,.966]});
+      }
       for (const x of [-1, 1]) {
         b.cone(.13, .3, animal, { at: [x * .22, 1.12, .65], rot: [0, 0, -x * .3] });
-        b.sphere(.045, dark, { at: [x * .25, .9, .96] });
-        for (const z of [-.4, .55]) b.limb([x * .35, .5, z], [x * .4, .08, z], .1, .07, animal);
+        b.sphere(.048, ink, { at: [x * .222, .937, 1.019] });
+        for (const z of [-.4, .55]) {
+          const leg = m.part('hoof'+x+':'+z,{pivot:[x*.33,.5,z]}).paint;
+          leg.limb([x*.33,.5,z],[x*.36,.12,z],.138,.097,animal);
+          leg.box(.212,.142,.249,ink,{at:[x*.36,.083,z]});
+        }
       }
     }
-    b.ball(w, h * .24, w * .68, bodyColor, { at: [0, h * .48, 0], seg: 16, rings: 10 });
+    if (!p.skeleton) b.ball(w*1.06,h*.251,w*.816,bodyColor,{ at:[0,h*.482,0], seg:14,rings:9,c2:p.pekka?ink:0x593635 });
+    else b.cyl(w*.21,w*.28,h*.42,bone,{at:[0,h*.49,0]});
+    if (p.wizard||p.archer||p.bandit||p.ghost||p.healer||p.valkyrie) {
+      b.cyl(w*.874,w*1.08,h*.219,bodyColor,{at:[0,h*.287,0],c2:p.ghost?0xb9ffff:pal.dark,seg:12});
+      b.cyl(w*1.087,w*1.1,h*.035,p.witch?0xbd56e8:brass,{at:[0,h*.195,0],seg:12});
+    }
+    if (!p.skeleton||p.shield||p.big) b.ball(w*1.11,h*.064,w*.809,p.ghost?ivory:pal.main,{at:[0,h*.65,-.012],c2:pal.dark});
+    if (p.bandit||p.rider||p.barbarian||p.brawler) b.box(w*.314,h*.369,w*.15,leather,{at:[0,h*.514,w*.756],rot:[0,0,-.64]});
+    if (p.bush) for (const s of [-1,1]) b.ball(.18,.28,.19,0x388d37,{at:[s*.21,h*.65,-.04],rot:[0,0,-s*.9]});
+    if (p.pack||p.basket) {
+      barrel(b,[0,h*.59,-w],w*1.16);
+      if (p.basket) for (const s of [-1,1]) goblinHead(b,[s*.31,h*.861,-w*1.27],1.02,pal.main);
+    }
+    if (p.monster) for (const s of [-1,1]) b.cyl(.12,.12,.32,steel,{at:[s*w*1.13,h*.754,0],rot:[0,0,1.57]});
     // Broad, layered armour and exposed chest make silhouettes readable from the arena camera.
     if (p.knight || p.pekka) {
-      torso.metal.box(w * 1.65, h * .29, w * 1.28, plate,
+      const armour = p.pekka ? p.mini ? 0x425f86 : p.mega ? iron : 0x353358 : p.dark ? iron : plate;
+      torso.metal.box(w * 1.65, h * .29, w * 1.56, armour,
         {at:[0,h*.53,.02],bevel:w*.18});
-      b.box(w*.28,h*.3,.04,pal.main,{at:[0,h*.53,w*.69],bevel:.015});
+      b.box(w*.28,h*.3,.04,pal.main,{at:[0,h*.53,w*.874],bevel:.015});
       for (const x of [-1,1]) {
-        b.ball(w*.52,h*.075,w*.68,plate,{at:[x*w*.97,shoulder,.01],seg:12});
-        torso.metal.sphere(w*.075,gold,{at:[x*w*.63,h*.62,w*.6],seg:8});
+        b.ball(w*.58,h*.086,w*.72,armour,{at:[x*w*.97,shoulder,.01],seg:12});
+        torso.metal.sphere(w*.075,gold,{at:[x*w*.63,h*.62,w*.84],seg:8});
       }
     }
+    if (p.golden&&p.giant) {
+      for (const side of [-1,1]) {
+        b.ball(.351,.189,.388,0x315277,{at:[side*w,shoulder,.024],c2:iron});
+        torso.glow.crystal(.119,.341,0x73fbff,{at:[side*w,shoulder+.09,.334],sides:4});
+      }
+      b.torus(.345,.062,brass,{at:[0,h*.542,-.518],rot:[1.57,0,0]});
+      torso.glow.crystal(.15,.45,0x6be6ff,{at:[0,h*.542,-.534],sides:4});
+    }
     if (p.giant && !p.skeleton) {
-      b.ball(w*.74,h*.13,w*.25,face,{at:[0,h*.62,w*.49]});
-      for (const x of [-1,1]) b.box(w*.24,h*.25,.08,leather,{at:[x*w*.48,h*.59,w*.66],rot:[0,0,x*.22],bevel:.03});
-      for (let i=0;i<3;i++) b.limb([-.13,h*(.51+i*.04),w*.72],[.13,h*(.53+i*.04),w*.72],.022,.022,bone);
+      b.ball(w*.74,h*.13,w*.25,face,{at:[0,h*.62,w*.59]});
+      for (const x of [-1,1]) b.box(w*.24,h*.25,.08,leather,{at:[x*w*.48,h*.59,w*.79],rot:[0,0,x*.22],bevel:.03});
+      for (let i = 0;i<3;i++) b.limb([-.13,h*(.51+i*.04),w*.86],[.13,h*(.53+i*.04),w*.86],.022,.022,bone);
+    }
+    if (p.lumber) {
+      b.ball(.203,.241,.196,0xb94bfb,{at:[-.207,h*.473,-.316],c2:0x621782});
+      b.cyl(.098,.108,.136,brass,{at:[-.207,h*.618,-.316]});
     }
     if (p.archer) {
       b.box(w*.27,h*.28,.06,leather,{at:[0,h*.53,w*.69],rot:[0,0,-.45],bevel:.02});
-      b.cyl(w*.34,w*.29,h*.32,leather,{at:[w*.7,h*.62,-w*.7],rot:[0,0,-.2],seg:10});
-      for(let i=0;i<3;i++) b.limb([w*(.5+i*.17),h*.65,-w*.7],[w*(.5+i*.17),h*.98,-w*.7],.012,.012,bone);
+      b.group({at:[w*.89,h*.592,-w*1.05],rot:[-.19,0,-.305]},g => {
+        g.cyl(w*.4,w*.291,h*.343,leather,{seg:10,c2:ink});
+        g.cyl(w*.403,w*.404,h*.036,brass,{at:[0,h*.149,0],seg:10});
+        for (let i = -1;i<=1;i++) {
+          g.limb([i*w*.226,h*.089,0],[i*w*.226,h*.314,0],.016,.016,bone,{rings:2,seg:6});
+          g.box(.043,h*.092,.086,pal.light,{at:[i*w*.226,h*.298,0]});
+        }
+      });
     }
     const cape = m.part('cape',{pivot:[0,shoulder,-w*.6],parent:'torso'});
     if (p.knight || p.archer || p.wizard || p.crown || p.variant === 'hero') {
-      cape.paint.extrude([[-w*.8,0],[w*.8,0],[w*1.05,-h*.4],[w*.35,-h*.36],[0,-h*.43],[-w*.4,-h*.37],[-w*1.05,-h*.4]],.045,
-        p.variant === 'hero' ? col(0x7639b2) : pal.main,{at:[0,shoulder,-w*.75],rot:[.16,0,0],bevel:.015});
+      const cloth = p.variant==='hero'?0x7639b2:p.witch?0x732c99:pal.main;
+      cape.paint.group({at:[0,shoulder,-w*.823],rot:[.32,0,0]},g => {
+        g.extrude([[-w*.82,0],[w*.82,0],[w*1.052,-h*.37],[0,-h*.44],[-w*1.052,-h*.37]],.06,
+          cloth,{bevel:.018,c2:pal.dark});
+        g.extrude([[-w*.94,-h*.313],[0,-h*.364],[w*.94,-h*.313],[w*.94,-h*.349],[0,-h*.406],[-w*.94,-h*.349]],.017,
+          p.variant==='evolution'?0xdb70ff:brass,{at:[0,0,-.035]});
+        g.crystal(w*.274,h*.163,p.variant?brass:pal.light,{at:[0,-h*.194,-.046],sides:4,scale:[1,1,.37]});
+      });
     }
     if (!p.skeleton) {
-      b.box(w * 1.8, h * .07, w * 1.4, leather, { at: [0, h * .35, 0], bevel: .03 });
-      b.box(w * .4, h * .07, .06, gold, { at: [0, h * .35, w * .74], bevel: .015 });
-      b.box(w * 1.6, h * .34, .06, pal.main, { at: [0, h * .51, -w * .65], rot: [-.12, 0, 0], bevel: .025 });
+      b.cyl(w*1.13,w*1.13,h*.083,leather,{at:[0,h*.35,0],scale:[1,1,.824],seg:12,c2:ink});
+      b.box(w*.4,h*.07,.06,gold,{at:[0,h*.35,w*.946],bevel:.015});
+      if (p.pekka) {
+        b.box(w*1.34,h*.227,w*.241,iron,{at:[0,h*.514,-w*.811],bevel:w*.116});
+        for (const s of [-1,1]) b.box(w*.214,h*.153,.063,pal.main,{at:[s*w*.301,h*.51,-w*.959]});
+      } else if (p.giant||p.barbarian||p.rider||p.brawler) {
+        for (const s of [-1,1]) b.box(w*.241,h*.33,.094,leather,{at:[s*w*.263,h*.512,-w*.758],rot:[0,0,s*.491]});
+        b.ball(w*.26,w*.23,.076,brass,{at:[0,h*.473,-w*.822]});
+      }
     } else {
       for (let i = 0; i < 3; i++) b.torus(w * .85, .028, bone, { at: [0, h * (.43 + i * .07), 0], scale: [1, 1, .6], seg: 10 });
     }
     const headPart = m.part('head',{pivot:[0,head,0],parent:'torso'});
     b = headPart.paint;
-    b.ball(w * .92, h * .17, w * .85, p.pekka ? steel : face, { at: [0, head, 0], seg: 20, rings: 14 });
-    if (!p.skeleton && !p.pekka) {
-      b.ball(w*.2,h*.037,w*.2,face,{at:[0,head-.015,w*.84]});
-      b.ball(w*.43,h*.033,.035,dark,{at:[0,head-h*.075,w*.79]});
-      b.box(w*.64,h*.026,.045,bone,{at:[0,head-h*.065,w*.82],bevel:.012});
-      for(const x of [-1,1]) b.ball(w*.16,h*.045,w*.16,face,{at:[x*w*.89,head-.02,0]});
+    faceModel(headPart,p,pal,face,plate,head,w,h);
+    if (p.electric) for (const s of [-1,1]) {
+      torso.metal.cyl(.18,.19,1.15,steel,{at:[s*.61,h*.724,-.39]});
+      for (let i = 0;i<3;i++) b.torus(.22,.048,brass,{at:[s*.61,h*.86+i*.16,-.39]});
+      torso.glow.sphere(.18,0x7cfeff,{at:[s*.61,h*1.006,-.39]});
     }
-    if (p.skeleton) {
-      b.box(w*1.1,h*.1,w*.7,bone,{at:[0,head-h*.11,w*.39],bevel:.025});
-      for(let i=-1;i<=1;i++) b.box(.018,.055,.015,dark,{at:[i*w*.28,head-h*.14,w*.76]});
-      b.cone(.035,.07,dark,{at:[0,head-.04,w*.86],rot:[0,0,Math.PI],seg:3});
-    }
-    if (!p.bowler && !p.monk && (p.archer || p.musket || p.giant || p.barbarian || p.valkyrie)) {
-      const hair = p.hair ? col(p.hair) : p.archer ? pink : p.barbarian ? gold : p.musket && !p.giant ? purple : ginger;
-      b.ball(w * .91, h * .1, w * .87, hair, { at: [0, head + h * .1, -.035], seg: 16 });
-      if (!p.giant) for (const x of [-1, 1]) b.ball(w * .25, h * .18, w * .4, hair, { at: [x * w * .72, head - h * .02, 0] });
-      if (p.giant) b.ball(w * .7, h * .065, w * .3, ginger, { at: [0, head - h * .12, w * .65] });
-    }
-    if (p.knight || (p.musket && !p.giant)) {
-      b.ball(w * .9, h * .105, w * .87, plate, { at: [0, head + h * .1, -.025], seg: 18 });
-      b.box(w * 1.9, .065, w * 1.75, plate, { at: [0, head + h * .04, 0], bevel: .04 });
-      headPart.metal.box(w*.16,h*.14,w*1.7,p.golden?gold:bone,{at:[0,head+h*.16,-.025],bevel:.025});
-      if (p.knight && p.variant) {
-        const plume = p.variant === 'evolution' ? col(0xc44ceb) : pal.main;
-        b.tube([[0, head + h * .17, .03], [0, head + h * .31, -.04], [0, head + h * .32, -w * .54], [0, head + h * .24, -w * 1.45]],
-          [w * .09, w * .26, w * .28, w * .03], plume, { sides: 9 });
-        if (p.variant === 'evolution') {
-          headPart.metal.box(w * 1.53, h * .075, w * .22, plate, { at: [0, head + .02, w * .89], bevel: .025 });
-          for (const x of [-1, 1]) headPart.glow.box(w * .45, .024, .02, plume, { at: [x * w * .32, head + .025, w], rot: [0, 0, x * .13] });
-        }
-      }
-      if (p.musket) b.ball(.1, .32, .12, purple, { at: [0, h * 1.08, -.05], rot: [-.3, 0, 0] });
-      if (p.knight) for (const x of [-1, 1]) b.ball(w * .35, .075, .08, gold, { at: [x * w * .25, head - .065, w * .79] });
-    }
-    if(p.crown){b.cyl(w*.82,w*.82,.14,gold,{at:[0,head+h*.17,0],seg:8});for(let i=0;i<5;i++)b.cone(.06,.21,gold,{at:[Math.sin(i*1.256)*w*.76,head+h*.24,Math.cos(i*1.256)*w*.76],seg:4});}
-    if(p.ronin)b.cone(w*1.7,.25,gold,{at:[0,head+h*.22,0],seg:12});
-    if (p.electric) {
-      for (const x of [-.43, .43]) torso.metal.cyl(.16, .16, 1.15, steel, { at: [x, h * .6, -.3] });
-    }
-    if(p.variant)torso.glow.sphere(.10,p.variant==='hero'?gold:purple,{at:[0,h*.57,w*.72]});
-    if (p.pekka) {
-      b.box(w * 1.5, h * .12, .09, dark, { at: [0, head, w * .78], bevel: .03 });
-      for (const x of [-1, 1]) {
-        headPart.paint.tube([[x * w * .7, head + .08, 0], [x * w * 1.2, head + .23, 0], [x * w * 1.25, head + .48, 0]], [.12, .085, .005], purple, { sides: 8 });
-        torso.paint.ball(w * .55, .17, .23, pal.main, { at: [x * w, shoulder, 0] });
-      }
-    }
-    if (p.goblin) for (const x of [-1, 1]) b.cone(.13, .36, face, { at: [x * w * 1.1, head + .08, 0], rot: [0, 0, -x * 1.1], seg: 5 });
     if (p.blowgun) {
       const mouth = head - h * .07;
       const shaft = col(0xc69845), caneBand = col(0x785321);
@@ -196,33 +246,13 @@ function royalTroop(type, team) {
       }
       b.cyl(.044, .044, .008, dark, { at: [0, mouth, 1.225], rot: [Math.PI / 2, 0, 0], seg: 12 });
     }
-    if (p.wizard) {
-      b.ball(w * 1.08, h * .2, w * .95, pal.main, { at: [0, head + .04, -.09] });
-      b.ball(w * .65, h * .13, .11, skin, { at: [0, head, w * .8] });
-      b.box(.22, .1, .07, dark, { at: [0, head - .13, w * .84], bevel: .035 });
-    }
-    if (p.bandit || p.executioner) {
-      b.ball(w * 1.03, h * .16, w * .87, dark, { at: [0, head + .055, -.06] });
-      b.box(w * 1.6, .1, .05, dark, { at: [0, head, w * .83], bevel: .02 });
-      b.box(.14, .07, .04, skin, { at: [0, head - .12, w * .84] });
-    }
-    if (p.witch) {
-      b.cone(w * 1.1, .55, purple, { at: [0, h * 1.06, -.04], seg: 10 });
-      torso.paint.ball(w * 1.15, h * .25, w, purple, { at: [0, h * .45, 0] });
-    }
-    if (p.miner) headPart.glow.sphere(.09, gold, { at: [0, head + .16, w * .85] });
-    if (p.healer) for (const x of [-1, 1]) torso.paint.extrude([[0, 0], [x * .65, .5], [x * .8, -.2], [x * .2, -.45]], .04, bone, { at: [x * w, h * .65, -.25] });
-    for (const x of [-1, 1]) {
-      if (!p.pekka && !p.skeleton) b.ball(w*.23,h*.038,.045,bone,{at:[x*w*.36,head+.02,w*.8]});
-      (p.pekka ? headPart.glow : b).ball(p.skeleton ? .07 : w*.115, p.skeleton ? .08 : h*.026, .025,
-        p.pekka ? col(0xef8aff) : dark, { at: [x * w * .34, head + .015, w * .86] });
-      if (!p.skeleton && !p.pekka) b.box(w * .48, .045, .05, p.giant ? ginger : leather, { at: [x * w * .34, head + .085, w * .83], rot: [0, 0, x * -.18] });
-    }
+    if (p.healer) for (const s of [-1,1]) for (let i = 0;i<3;i++)
+      torso.paint.ball(.123,.49-i*.062,.116,ivory,{at:[s*(.53+i*.117),h*.698-i*.089,-.231],rot:[0,0,-s*(.67+i*.28)],c2:0xffcb80});
     if (p.variant) {
-      const accent=p.variant==='hero'?gold:col(0xd36aff);
-      for(const x of [-1,1]) {
+      const accent = p.variant==='hero'?gold:col(0xd36aff);
+      for (const x of [-1,1]) {
         torso.metal.ball(w*.5,h*.065,w*.6,accent,{at:[x*w,shoulder+.04,0],seg:10});
-        if(p.variant==='evolution') torso.glow.crystal(w*.15,h*.2,accent,{at:[x*w*1.04,shoulder+h*.13,0],rot:[0,0,-x*.35]});
+        if (p.variant==='evolution') torso.glow.crystal(w*.15,h*.2,accent,{at:[x*w*1.04,shoulder+h*.13,0],rot:[0,0,-x*.35]});
       }
       torso.glow.crystal(w*.18,h*.12,accent,{at:[0,h*.56,w*.76],sides:4});
     }
@@ -236,9 +266,10 @@ function royalTroop(type, team) {
         part.paint.ball(.068, .063, .075, face, { at: grip });
         return part;
       }
-      part.paint.limb([sign * w, shoulder, 0], [sign * w * 1.15, h * .43, w * .25], w * .3, w * .27, p.pekka ? steel : face);
-      part.paint.sphere(w * .31, p.pekka ? dark : face, { at: [sign * w * 1.15, h * .43, w * .25], seg: 12 });
-      if(!p.skeleton) part.paint.cyl(w*.33,w*.3,h*.065,p.pekka?steel:leather,{at:[sign*w*1.13,h*.48,w*.22],seg:10});
+      part.paint.limb([sign*w,shoulder,0],[sign*w*1.15,h*.43,w*.25],w*.36,w*.3,p.pekka?iron:face);
+      if (p.wizard||p.archer||p.bandit||p.musket) part.paint.ball(w*.43,h*.08,w*.438,p.wizard?bodyColor:pal.main,{at:[sign*w,h*.598,0],c2:pal.dark});
+      part.paint.sphere(w * (p.giant||p.brawler ? .467 : .36), p.pekka ? dark : face, { at: [sign * w * 1.15, h * .43, w * .25], seg: 12 });
+      if (!p.skeleton) part.paint.cyl(w*.33,w*.3,h*.065,p.pekka?steel:leather,{at:[sign*w*1.13,h*.48,w*.22],seg:10});
       return part;
     };
     const right = arm('armR', -1), left = arm('armL', 1);
@@ -257,7 +288,14 @@ function royalTroop(type, team) {
       headPart.paint.ball(.28,.13,.2,col(0x30315b),{at:[0,head-.12,.1]});
       headPart.glow.crystal(.055,.16,col(0x89fff4),{at:[0,head+.22,.17]});
     }
-    if (p.shield) left.metal.cyl(.27, .27, .09, steel, { at: [w * 1.2, h * .5, .3], rot: [Math.PI / 2, 0, 0], seg: 12 });
+    if (p.shield) {
+      const shield = m.part('shield',{parent:'armL'}).paint, size = p.skeleton ? .29 : .381;
+      shield.group({at:[w*1.21,h*.481,.33],rot:[1.57,0,0]},g => {
+        g.cyl(size,size,.12,brass,{seg:10});
+        g.cyl(size*.87,size*.87,.155,pal.dark,{seg:10});
+        g.ball(size*.37,.108,size*.37,steel,{at:[0,.075,0]});
+      });
+    }
     if (p.knight && p.variant === 'hero' && !p.shield) {
       const outline = [[-.22, .2], [0, .27], [.22, .2], [.19, -.09], [0, -.29], [-.19, -.09]];
       const at = [w * 1.22, h * .48, w * .69];
@@ -265,20 +303,68 @@ function royalTroop(type, team) {
       left.paint.extrude(outline.map(([x, y]) => [x * .78, y * .78]), .045, pal.main, { at: [at[0], at[1], at[2] + .05] });
       left.metal.crystal(.07, .13, gold, { at: [at[0], at[1], at[2] + .1], sides: 4 });
     }
-    if (p.bomb) {
+    const grip = [-w*1.15,h*.43,w*.25];
+    if (p.barrel) {
+      barrel(torso.paint,[0,h*.523,w*1.955],.47,[0,0,1.57]);
+      torso.glow.crystal(.067,.26,0xff791c,{at:[-.26,h*.89,.431]});
+    } else if (p.bowler) {
+      right.paint.rock(.476,0x928c9e,{at:[-w*1.21,h*.52,.578],detail:2,c2:iron});
+    } else if (p.bomb) {
       right.paint.sphere(h * .16, dark, { at: [-w * 1.2, h * .48, .35], seg: 16 });
       right.paint.limb([-w * 1.2, h * .63, .35], [-w, h * .7, .35], .025, .02, leather);
       right.glow.sphere(.06, gold, { at: [-w, h * .7, .35] });
     }
-    if (p.wizard) {
-      right.glow.sphere(.19, p.ice ? col(0x83eaff) : p.witch ? purple : col(0xffa13d), { at: [-w * 1.15, h * .48, .35] });
-      right.glow.cone(.12, .4, p.ice ? col(0xc5faff) : p.witch ? purple : col(0xffdd82), { at: [-w * 1.15, h * .65, .35], seg: 9 });
+    if (p.skeleton&&p.crown&&!p.shield) {
+      right.paint.cyl(.065,.07,1.466,leather,{at:[grip[0],h*.558,.18]});
+      right.paint.box(.619,.498,.555,iron,{at:[grip[0],h*.798,.18],bevel:.129});
+      skull(right.paint,[grip[0],h*.798,.456],.836);
+    } else if (p.rider) {
+      right.paint.group({at:grip,rot:[.29,0,.22]},g => {
+        g.cyl(.054,.046,1.12,leather,{at:[0,.32,0]});
+        if (p.mount==='hog') {
+          g.box(.48,.35,.495,iron,{at:[0,.81,0],bevel:.073});
+          g.box(.5,.274,.139,brass,{at:[0,.81,0]});
+        } else {
+          g.torus(.197,.042,brass,{at:[0,.79,0],rot:[1.57,0,0]});
+          g.sphere(.138,ink,{at:[0,.969,0]});
+        }
+      });
+    } else if (p.auger) {
+      drill(right.paint,[-w*1.11,h*.45,.201],.747,[1.44,0,0]);
+    } else if (p.miner) {
+      right.paint.cyl(.045,.045,1.26,leather,{at:[grip[0],h*.533,grip[2]]});
+      right.metal.extrude([[-.16,.24],[.16,.24],[.168,0],[0,-.172],[-.168,0]],.072,steel,{at:[grip[0],.314,grip[2]],bevel:.027});
+    } else if (p.fisher) {
+      right.metal.torus(.106,.039,steel,{at:[grip[0],h*.873,.136],rot:[1.57,0,0]});
+      right.metal.cyl(.044,.044,1.11,iron,{at:[grip[0],h*.492,.136]});
+      right.metal.tube([[-.85,.632,.136],[-.756,.388,.136],[grip[0],.265,.136],[-.146,.388,.136],[-.061,.632,.136]],
+        [.021,.119,.077,.119,.021],steel);
+    } else if (p.witch||p.spirit) {
+      right.paint.cyl(.046,.056,1.494,leather,{at:[grip[0],.91,.074]});
+      right.paint.torus(.195,.052,brass,{at:[grip[0],1.68,.075],rot:[1.57,0,0]});
+      if (p.mother) skull(right.paint,[grip[0],1.68,.082],.71);
+      else right.glow.crystal(.124,.394,p.night?0x66e6ff:0xef6dff,{at:[grip[0],1.691,.08]});
+    } else if (p.zap||p.scientist) {
+      for (const [a,s] of [[left,1],[right,-1]]) a.glow.tube([[s*w*1.11,h*.417,.12],[s*w*1.65,h*.558,.23],[s*w*1.42,h*.612,.271],[s*w*1.86,h*.754,.21]],
+        [.046,.053,.045,.009],0x62edff);
+    } else if (p.wizard) {
+      const tint = p.ice?0x60caff:0xff6114;
+      right.paint.sphere(.139,brass,{at:[grip[0],h*.43,.221]});
+      for (const s of [-1,0,1]) right.glow.crystal(.102,s ? .341 : .567,p.ice?0xe4faff:0xffea69,
+        {at:[grip[0]+s*.102,h*.584,.28],rot:[.16,0,-s*.37],c2:tint});
     } else if (p.spear) {
-      right.paint.limb([-w * 1.15, .2, .1], [-w * 1.15, h * 1.45, .1], .023, .023, leather);
-      right.metal.cone(.065, .23, steel, { at: [-w * 1.15, h * 1.5, .1], seg: 4 });
+      right.paint.limb([-w*1.15,.213,.105],[-w*1.15,h*1.162,.1],.036,.031,leather);
+      if (p.mount) {
+        for (let j = 0;j<5;j++) right.paint.cyl(.057,.057,.146,j%2?ivory:pal.main,{at:[grip[0],h*.592+j*.151,.1]});
+        right.paint.cone(.138,.284,brass,{at:[grip[0],h*.517,.103]});
+      }
+      right.metal.cone(.065, .23, steel, { at: [-w * 1.15, h * 1.219, .1], seg: 4 });
     } else if (p.valkyrie) {
-      right.paint.limb([-w * 1.2, .3, .1], [-w * 1.2, h, .1], .04, .04, leather);
-      right.metal.extrude([[-.35, .2], [.3, .3], [.4, -.1], [-.35, -.2]], .1, steel, { at: [-w * 1.2, h * .9, .1] });
+      right.paint.limb([grip[0]+.118,h*.239,.03],[grip[0]-.319,h*.917,.163],.054,.048,leather);
+      right.metal.group({at:[grip[0]-.273,h*.834,.153],rot:[-.23,-.391,.29],scale:p.lumber ? .817 : 1},g => {
+        g.mirrorX(side => side.extrude([[0,.095],[.365,.256],[.438,.071],[.421,-.157],[.328,-.279],[0,-.084]],.123,steel,{bevel:.03,c2:iron}));
+        g.box(.129,.366,.149,brass,{bevel:.039});
+      });
     } else if (p.crossbow) {
       const x = -w * .9, y = h * .48;
       right.paint.box(.14, .13, .95, leather, { at: [x, y, .47], bevel: .04 });
@@ -288,43 +374,70 @@ function royalTroop(type, team) {
       right.metal.limb([x, y + .09, .23], [x, y + .09, 1.07], .021, .021, steel);
       right.metal.cone(.059, .14, gold, { at: [x, y + .09, 1.10], rot: [Math.PI / 2, 0, 0], seg: 4 });
     } else if (p.archer) {
-      left.paint.tube([[w * 1.3, h * .85, .25], [w * 1.65, h * .65, .38], [w * 1.65, h * .35, .38], [w * 1.3, h * .18, .25]], .035, gold, { sides: 7 });
-      left.paint.limb([w * 1.3, h * .85, .25], [w * 1.3, h * .18, .25], .008, .008, bone);
-      right.paint.limb([-w, h * .46, .25], [-w, h * .46, 1], .015, .015, leather);
+      const cx = w*1.15, cy = h*.43;
+      left.paint.group({at:[cx,cy,w*.287],rot:[0,.5,-.28]},g => {
+        g.tube([[0,.589,-.15],[0,.381,.035],[0,0,0],[0,-.381,.035],[0,-.589,-.15]],
+          [.021,.057,.044,.057,.021],brass,{sides:7});
+        g.tube([[0,.589,-.15],[0,0,-.249],[0,-.589,-.15]],.012,ivory,{sides:4});
+        g.limb([.035,0,-.25],[.035,0,.651],.023,.023,leather);
+        g.cone(.065,.171,pal.main,{at:[.035,0,.69],rot:[1.57,0,0],seg:4});
+      });
+    } else if (p.royal||p.hunter||p.flame) {
+      turretTube(right.paint,[grip[0],h*.465,.419],p.royal?1.14:p.hunter ? .756 : .57,p.flame?1.18:1.46,p.flame?pal.main:brass);
+      if (p.flame) right.paint.cone(.171,.313,0xec3a41,{at:[grip[0],h*.711,1.016],rot:[1.18,0,0]});
     } else if (p.musket) {
       right.paint.box(.17, .2, .68, leather, { at: [-w, h * .48, .42], bevel: .05 });
       right.metal.cyl(.085, .085, .9, steel, { at: [-w, h * .53, .85], rot: [Math.PI / 2, 0, 0], seg: 14 });
       right.paint.cyl(.062, .062, .012, dark, { at: [-w, h * .53, 1.31], rot: [Math.PI / 2, 0, 0] });
       right.metal.torus(.09, .025, gold, { at: [-w, h * .53, 1.28], rot: [Math.PI / 2, 0, 0] });
-    } else if (!p.giant && !p.bomb && !p.mega && !p.monk && !p.blowgun) {
+    } else if (p.bandit) {
+      right.paint.cyl(.098,.047,.88,leather,{at:[grip[0],h*.6,.077],c2:ink});
+      for (const y of [.706,.817]) right.paint.cyl(.115,.115,.086,p.boss?brass:steel,{at:[grip[0],h*y,.077]});
+    } else if (!p.giant && !p.bomb && !p.barrel && !p.brawler && !p.mega && !p.monk && !p.blowgun) {
       const blade = p.pekka ? .15 : .085;
       right.metal.extrude([[-blade,0],[blade,0],[blade,h*.49],[0,h*.65],[-blade,h*.49]],.065,steel,{at:[-w*1.15,h*.43,w*.34],bevel:.012});
       right.metal.box(.022,h*.47,.025,bone,{at:[-w*1.15,h*.68,w*.385],bevel:.006});
       right.paint.box(w * 1.1, .07, .12, gold, { at: [-w * 1.15, h * .43, w * .34], bevel: .025 });
     }
-    if (p.mega) for (const [part, sign] of [[right, -1], [left, 1]]) {
-      part.metal.sphere(.33, steel, { at: [sign * w * 1.15, h * .43, .28], seg: 10 });
-      for (const z of [.1, .4]) part.metal.cone(.07, .22, steel, { at: [sign * w * 1.15, h * .55, z], seg: 4 });
+    if (p.pekka&&!p.mini) for (const side of [-1,1]) {
+      for (let i = 0;i<3;i++) torso.metal.cone(.088,.328,steel,{at:[side*w*(.951+i*.192),shoulder+.222,-.19+i*.156],rot:[.12,0,-side*(.185+i*.296)],seg:5});
+    }
+    if (p.mega&&!p.skeleton) for (const [part, sign] of [[right, -1], [left, 1]]) {
+      part.metal.sphere(.401, iron, { at: [sign * w * 1.15, h * .43, .28], seg: 10 });
+      for (let j = -1;j<=1;j++) part.metal.cone(.104,.296,steel,{at:[sign*(w*1.15+.338),h*.432+j*.16,.481],rot:[1.47,sign*1.05,0],seg:5});
     }
   });
-  const v = unitView(type, team, def, { height: UNITS[type].height, stride: p.giant ? 1.1 : .7 });
+  const v = unitView(type, team, def, { stride: p.giant||p.mount ? 1.3 : .83 });
+  const hooves = p.mount?Object.entries(v.parts).filter(([key]) => key.startsWith('hoof')).map(([,part]) => part):null;
   v.animate = (dt, s, a) => {
     const { legL, legR, torso, armL, armR, head: headRig, cape } = v.parts;
-    walkLegs(a, legL, legR, .55, .035);
+    walkLegs(a, legL, legR, p.mount ? .09 : .55, .035);
     const hit = swing(s.attackT, s.windup, s.hitSpeed);
+    if (hooves) {
+      walkLegs(a,hooves[0],hooves[1],.72,.071);
+      walkLegs(a,hooves[3],hooves[2],.72,.071);
+    }
+    if (v.parts.shield) v.parts.shield.visible = s.shieldFrac>0||!UNITS[type].shield;
     torso.position.y = torso.userData.home.y + Math.abs(Math.sin(a.walk)) * .035 * a.move + Math.sin(s.time*2.6+a.seed)*.012;
     torso.rotation.z = Math.sin(a.walk) * .045 * a.move;
-    torso.rotation.y = p.valkyrie && s.attackT >= 0 ? Math.min(1, s.attackT / s.hitSpeed) * Math.PI * 2 : 0;
-    armR.rotation.x = p.musket || p.archer ? pose(hit, -.25, -.35, .15) : pose(hit, -2.2, Math.sin(a.walk) * .3 * a.move, .6);
+    torso.rotation.y = p.valkyrie && !p.executioner && !p.lumber && s.attackT >= 0 ? Math.min(1, s.attackT / s.hitSpeed) * Math.PI * 2 : 0;
+    armR.rotation.x = p.musket || p.archer ? pose(hit,-.18,-.055,.1) :
+      p.wizard ? pose(hit,-.86,-.27,-1.27) : pose(hit,-.84,Math.sin(a.walk)*.28*a.move,1.12);
+    armR.rotation.z = p.musket||p.archer||p.bomb||p.giant||p.blowgun ? 0 : .163;
+    if (p.valkyrie) armR.rotation.z = .19;
+    if (p.mount&&p.spear) armR.rotation.x = s.charged ? 1.38 : .61+Math.max(0,hit)*.784;
+    if ((p.mega && !p.skeleton) || p.monk || (p.giant && !p.musket && !p.bowler) || p.brawler) {
+      armR.rotation.x = pose(hit,.26,-.23+Math.sin(a.walk)*.23*a.move,-1.54);
+    }
     armL.rotation.x = p.archer ? -.4 : -Math.sin(a.walk) * .3 * a.move;
     headRig.rotation.y = Math.sin(s.time*1.1+a.seed)*.055*(1-a.move);
-    headRig.rotation.x = p.musket || p.archer ? hit*.08 : -hit*.1;
+    headRig.rotation.x = -.21 + (p.musket || p.archer ? hit*.08 : -hit*.1);
     if (p.blowgun) {
       headRig.rotation.y *= .3;
       headRig.rotation.x = hit * .045;
       armR.rotation.x = armL.rotation.x = headRig.rotation.x;
     }
-    cape.rotation.x = -.08-a.move*.18+Math.sin(s.time*5+a.seed)*(.025+a.move*.065);
+    cape.rotation.x = .061+a.move*.147+Math.sin(s.time*5+a.seed)*(.025+a.move*.065);
     cape.rotation.z = Math.sin(a.walk)*.055*a.move;
     if (s.casting) {
       const lift = Math.sin(Math.PI * s.casting);
@@ -357,20 +470,35 @@ function royalTower(type, team) {
       b.box(.4, .5, .48, edge, { at: [side * w * .46, top + .58, i * w * .33], bevel: .055 });
     }
     const turret = m.part('turret', { pivot: [0, top + .4, 0] });
-    if (king) {
-      turret.paint.ball(.5, .5, .37, pal.main, { at: [0, top + .85, 0] });
-      turret.paint.sphere(.36, skin, { at: [0, top + 1.4, 0], seg: 16 });
-      turret.paint.box(.48, .11, .08, dark, { at: [0, top + 1.3, .32], bevel: .03 });
-      turret.paint.cyl(.37, .32, .18, gold, { at: [0, top + 1.7, 0], seg: 10 });
-      for (let i = 0; i < 5; i++) turret.paint.cone(.08, .25, gold, { at: [Math.sin(i * Math.PI * .4) * .3, top + 1.9, Math.cos(i * Math.PI * .4) * .3], seg: 5 });
-      turret.metal.cyl(.27, .33, 1.25, dark, { at: [0, top + .65, .62], rot: [Math.PI / 2, 0, 0], seg: 16 });
-      turret.metal.torus(.28, .055, steel, { at: [0, top + .65, 1.25], rot: [Math.PI / 2, 0, 0] });
+    const chef = type==='royal-chef', duchess = type==='dagger-duchess', cannon = type==='cannoneer';
+    const uniform = chef?ivory:duchess?0x673679:cannon?iron:pal.main;
+    const faceY = king?top+1.389:top+1.196;
+    const size = king ? .382 : .318;
+    turret.paint.ball(king ? .494 : .373,.414,.326,uniform,{at:[0,top+.788,0],c2:pal.dark});
+    faceModel(turret,{archer:!king&&!chef&&!cannon,crown:king||duchess,barbarian:king||chef,
+      knight:cannon,hair:king||chef?ink:duchess?ivory:cannon?ginger:0x582038},pal,skin,steel,faceY,size,1.5);
+    for (const s of [-1,1]) {
+      turret.paint.ball(.156,.164,.169,skin,{at:[s*.34,top+.904,.281]});
+      turret.paint.ball(.211,.179,.188,pal.main,{at:[s*.336,top+.936,0]});
+    }
+    b.box(w-.15,.126,w*.766,pal.dark,{at:[0,top+.413,0]});
+    if (king||cannon) {
+      turretTube(turret.paint,[0,top+.851,.576],king?1.066:.873,1.48);
+    } else if (chef) {
+      turret.paint.cyl(.34,.298,.25,ivory,{at:[0,top+1.51,0]});
+      for (let i = -1;i<=1;i++) turret.paint.sphere(.19,ivory,{at:[i*.203,top+1.746-Math.abs(i)*.066,0]});
+      turret.paint.tube([[-.368,top+.891,.241],[0,top+.914,.71]],.049,bark);
+      turret.paint.cyl(.409,.351,.088,iron,{at:[0,top+.936,.719],seg:14});
+      for (let i = 0;i<3;i++) turret.paint.cyl(.28,.28,.066,0xe18432,{at:[0,top+1.003+i*.07,.719],c2:brass});
+    } else if (duchess) {
+      for (const s of [-1,1]) {
+        turret.paint.box(.25,.073,.119,brass,{at:[s*.381,top+.997,.356]});
+        turret.paint.crystal(.083,.684,steel,{at:[s*.463,top+1.238,.389],rot:[.184,0,-s*.346],sides:4});
+      }
     } else {
-      turret.paint.ball(.27, .38, .24, pal.main, { at: [0, top + .7, 0] });
-      turret.paint.sphere(.25, skin, { at: [0, top + 1.14, 0], seg: 14 });
-      turret.paint.ball(.28, .22, .26, purple, { at: [0, top + 1.26, -.07] });
-      turret.paint.tube([[-.42, top + 1.1, .35], [0, top + .9, .5], [.42, top + 1.1, .35]], .04, gold);
-      turret.paint.box(.06, .06, .9, leather, { at: [0, top + .92, .55] });
+      turret.paint.tube([[-.567,top+1.078,.267],[0,top+.91,.64],[.567,top+1.078,.267]],.059,gold);
+      turret.paint.box(.06,.06,1.08,leather,{at:[0,top+.942,.623]});
+      turret.paint.cone(.105,.261,steel,{at:[0,top+.942,1.198],rot:[1.57,0,0],seg:4});
     }
   });
   const v = unitView(type, team, def, { height: UNITS[type].height, deploy: 'none' });
@@ -384,28 +512,4 @@ function royalTower(type, team) {
 }
 
 for (const type of Object.keys(profiles)) registerUnit(type, team => royalTroop(type, team));
-for (const type of ['spire', 'citadel']) registerUnit(type, team => royalTower(type, team));
-
-for (const type of ['minion', 'bat']) registerUnit(type, team => {
-  const bat = type === 'bat', size = bat ? .6 : 1;
-  const def = defineModel(`royal-flyer:${type}:${team}`, m => {
-    const pal = teamPalette(team), color = bat ? purple : pal.main;
-    const b = m.part('body').paint;
-    b.ball(.25 * size, .42 * size, .2 * size, color, { at: [0, .42 * size, 0] });
-    b.sphere(.28 * size, color, { at: [0, .79 * size, 0], seg: 14 });
-    for (const x of [-1, 1]) {
-      b.cone(.09 * size, .3 * size, color, { at: [x * .18 * size, 1.05 * size, 0], rot: [0, 0, -x * .2] });
-      b.sphere(.045 * size, gold, { at: [x * .1 * size, .82 * size, .25 * size] });
-      b.cone(.035 * size, .1 * size, bone, { at: [x * .08 * size, .64 * size, .23 * size], rot: [Math.PI, 0, 0] });
-      const wing = m.part(x < 0 ? 'wingL' : 'wingR', { pivot: [x * .2 * size, .6 * size, 0] });
-      wing.paint.extrude([[x * .15 * size, .6 * size], [x * 1.1 * size, 1.05 * size], [x * .85 * size, .35 * size], [x * .5 * size, .45 * size], [x * .2 * size, .2 * size]], .035, bat ? dark : purple);
-    }
-  });
-  const v = unitView(type, team, def, { height: UNITS[type].height });
-  v.animate = (dt, s, a) => {
-    const flap = Math.sin(s.time * 18 + a.seed) * .7;
-    v.parts.wingL.rotation.y = flap; v.parts.wingR.rotation.y = -flap;
-    v.body.position.y = Math.sin(s.time * 7 + a.seed) * .07;
-  };
-  return v;
-});
+for (const type of ['spire','citadel','tower-princess','royal-chef','dagger-duchess','cannoneer']) registerUnit(type, team => royalTower(type, team));

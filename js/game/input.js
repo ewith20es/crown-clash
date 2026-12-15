@@ -221,7 +221,7 @@ export class CardInput {
   }
 
   ghostFor(card) {
-    const key = this.battle.player + '/' + card.id + '/' + card.unit;
+    const key = this.stage.quality + '/' + this.battle.player + '/' + card.id + '/' + card.unit;
     let g = this.ghosts.get(key);
     if (!g) {
       g = createGhostView(card, this.battle.player);
