@@ -64,10 +64,15 @@ export function applyCardArt(el, thumbs) {
   const url = cardArtUrl(id) || fallback;
   if (url) {
     if (img.getAttribute('src') !== url) {
-      img.onerror = () => { if (fallback && img.src !== fallback) { img.src = fallback; } else { art.classList.remove('has-img'); img.removeAttribute('src'); } };
+      art.classList.remove('has-img');
+      img.onload = () => art.classList.add('has-img');
+      img.onerror = () => {
+        if (fallback && img.getAttribute('src') !== fallback) img.src = fallback;
+        else { art.classList.remove('has-img'); img.removeAttribute('src'); }
+      };
       img.src = url;
     }
-    art.classList.add('has-img');
+    if (img.complete && img.naturalWidth) art.classList.add('has-img');
   } else {
     art.classList.remove('has-img');
     if (img.hasAttribute('src')) img.removeAttribute('src');

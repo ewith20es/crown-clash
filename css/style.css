@@ -371,11 +371,12 @@
   width: 110%;
   height: 110%;
   object-fit: contain;
-  display: none;
+  /* Keep a layout box so native lazy loading can observe the collection. */
+  opacity: 0;
   pointer-events: none;
 }
 
-.card__art.has-img .card__img { display: block; }
+.card__art.has-img .card__img { opacity: 1; }
 .card__art.has-img .card__initial { display: none; }
 
 .card__shine {

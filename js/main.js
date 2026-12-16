@@ -1,4 +1,4 @@
-// Aether Spires — entry point: boots the renderer, UI and audio, runs the frame loop and
+// Crown Clash — entry point: boots the renderer, UI and audio, runs the frame loop and
 // drives the menu → battle → result flow.
 //
 // Debug query parameters:
@@ -9,8 +9,7 @@
 //   ?seed=123       fixed match seed       ?opp=tock   fixed opponent id
 //   ?quality=low    override the graphics preset for this session
 //   ?fps            show a frame-time readout
-import { CARDS, OPPONENTS } from './data/cards.js';
-import { cardArtUrl } from './data/royale-art.js';
+import { OPPONENTS } from './data/cards.js';
 import { loadState, saveState } from './game/store.js';
 import { Multiplayer } from './game/multiplayer.js';
 import { displayName } from './game/profile.js';
@@ -61,7 +60,6 @@ class Game {
     this.audio.setEnabled({ sfx: this.state.settings.sfx, music: this.state.settings.music });
 
     this.ui = new UI(document.getElementById('ui-root'), {
-      thumbs: {},
       state: this.state,
       on: {
         play: () => this.startMatch(),
@@ -155,20 +153,8 @@ class Game {
     this.frame = this.frame.bind(this);
     requestAnimationFrame(this.frame);
 
-    bootMessage('Loading card portraits…');
-    try {
-      const thumbs = Object.fromEntries(CARDS.map(c => [c.id, cardArtUrl(c.id)]));
-      await Promise.all(CARDS.map(c => new Promise(resolve => {
-        const img = new Image();
-        img.onload = resolve;
-        img.onerror = () => { console.warn(`Card portrait failed: ${c.name}`); resolve(); };
-        img.src = thumbs[c.id];
-      })));
-      this.ui.setThumbs(thumbs);
-    } catch (err) {
-      console.warn('Card portraits could not be loaded', err);
-    }
-    await document.fonts?.ready;
+    bootMessage('Preparing your deck…');
+    await this.ui.menuReady();
     this.ui.hideBoot();
     this.audio.music('menu');
     this.ui.showMenu();

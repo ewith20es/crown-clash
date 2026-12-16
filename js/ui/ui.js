@@ -485,6 +485,16 @@ export class UI {
 
   // ───────────────────────────── state ─────────────────────────────
 
+  // The eight equipped cards already have images in the menu. Let the
+  // collection load on demand and keep a slow image from blocking play.
+  async menuReady() {
+    const portraits = [...this.peekCards.querySelectorAll('img')];
+    const ready = Promise.allSettled([document.fonts?.ready, ...portraits.map(img => img.decode?.())]);
+    let timeout;
+    await Promise.race([ready, new Promise(resolve => { timeout = setTimeout(resolve,1800); })]);
+    clearTimeout(timeout);
+  }
+
   setThumbs(thumbs) {
     this.thumbs = sanitizeThumbs(thumbs);
     applyArtAll(this.root, this.thumbs);
