@@ -2,11 +2,11 @@
 import * as THREE from 'three';
 
 /** Half extents of the island's flat top (a little larger than the 18 × 30 arena). */
-export const ISLAND = Object.freeze({ HW: 11.25, HL: 17.75, CORNER: 3.0 });
+export const ISLAND = Object.freeze({ HW: 11.25, HL: 16.4, CORNER: 2.15 });
 
 /** Visible half-width of the aether channel (the stone coping covers the rest of |z| < 1). */
-export const RIFT_WATER_HALF = 0.92;
-export const RIFT_WATER_Y = -0.35;
+export const RIFT_WATER_HALF = 1;
+export const RIFT_WATER_Y = -0.22;
 
 /** Direction the sunlight comes FROM (upper left-front: −x, +y, +z). */
 export const SUN_DIR = new THREE.Vector3(-0.5, 0.72, 0.48).normalize();

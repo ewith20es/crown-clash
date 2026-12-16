@@ -18,7 +18,7 @@ import { SIM_DT, TEAMS, UNIT_VISUAL_SCALE } from '../config.js';
 const TAU = Math.PI * 2;
 const TOP = -Math.PI / 2;
 const DPR_CAP = 2;
-const FONT = '"Trebuchet MS", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif';
+const FONT = '"Nunito Sans", system-ui, sans-serif';
 
 const C_BACK = 'rgba(7,11,22,0.88)';
 const C_INK = '#070b16';
@@ -174,8 +174,8 @@ export class Overlay {
     this.citPx = Math.round(13 * k * 2) / 2;
     this.popPx = Math.round(14 * k * 2) / 2;
     this.fusePx = Math.round(11 * k * 2) / 2;
-    this.fontTower = `800 ${this.towerPx}px ${FONT}`;
-    this.fontCit = `800 ${this.citPx}px ${FONT}`;
+    this.fontTower = `400 ${this.towerPx + 1}px "Lilita One", ${FONT}`;
+    this.fontCit = `400 ${this.citPx + 1}px "Lilita One", ${FONT}`;
     this.fontPop = `900 ${this.popPx}px ${FONT}`;
     this.fontFuse = `800 ${this.fusePx}px ${FONT}`;
     this._dirty = true;        // resizing a canvas clears it, but be safe
@@ -765,7 +765,7 @@ export class Overlay {
       top = Math.round(top * dpr) * inv;
       const left = Math.round((p.x - w * 0.5 + gw * 0.25) * dpr) * inv;
 
-      ctx.globalAlpha = e.active === false ? 0.58 : 1;
+      ctx.globalAlpha = e.active === false ? 0.84 : 1;
 
       // track
       const r = h * 0.5;
@@ -829,7 +829,8 @@ export class Overlay {
       ctx.fillStyle = C_FACET;
       ctx.fill();
 
-      // HP number
+      // The label stays legible when the central tower is asleep.
+      ctx.globalAlpha = 1;
       const hp = Math.ceil(e.hp);
       if (hp !== rec.hpInt) { rec.hpInt = hp; rec.hpText = String(hp > 0 ? hp : 0); }
       const tx = left + w * 0.5 + gw * 0.1;

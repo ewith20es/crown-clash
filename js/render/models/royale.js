@@ -1,8 +1,10 @@
 // Royal arena models. The Desktop rig still owns movement, attacks, deployment,
 // hit flashes, freeze/haste states, shadows and disposal.
 import { registerUnit, baseModel } from './registry.js';
-import { defineModel, unitView, teamPalette, col, walkLegs, swing, pose, aimLocal } from './kit.js';
+import { defineModel, unitView, teamPalette, col, walkLegs, swing, pose, aimLocal, impact, buildUp } from './kit.js';
 import { faceModel } from './faces.js';
+import { keep } from './keep.js';
+import { recoveryTime } from '../motion.js';
 import { turretTube, drill, goblinHead, barrel, skull, ink, iron, brass, ivory, bark } from './details.js';
 import { UNITS } from '../../data/cards.js';
 
@@ -411,16 +413,32 @@ function royalTroop(type, team) {
   const hooves = p.mount?Object.entries(v.parts).filter(([key]) => key.startsWith('hoof')).map(([,part]) => part):null;
   v.animate = (dt, s, a) => {
     const { legL, legR, torso, armL, armR, head: headRig, cape } = v.parts;
-    walkLegs(a, legL, legR, p.mount ? .09 : .55, .035);
+    const heavy = p.giant || p.mega || p.bowler;
+    const ranged = p.musket || p.archer || p.blowgun;
+    const pull = buildUp(s.attackT, s.windup), kick = impact(s.attackT, s.windup, .23);
+    const idle = Math.sin(s.time*2.76+a.seed) * (1-a.move);
+    const step = Math.sin(a.walk) * a.move;
+    const landing = -Math.sin(Math.PI * Math.max(0, Math.min(1, (s.deployFrac-.48)*3.6)));
+    walkLegs(a, legL, legR, p.mount ? .09 : heavy ? .49 : .61, h*.048);
     const hit = swing(s.attackT, s.windup, s.hitSpeed);
     if (hooves) {
       walkLegs(a,hooves[0],hooves[1],.72,.071);
       walkLegs(a,hooves[3],hooves[2],.72,.071);
     }
     if (v.parts.shield) v.parts.shield.visible = s.shieldFrac>0||!UNITS[type].shield;
-    torso.position.y = torso.userData.home.y + Math.abs(Math.sin(a.walk)) * .035 * a.move + Math.sin(s.time*2.6+a.seed)*.012;
-    torso.rotation.z = Math.sin(a.walk) * .045 * a.move;
-    torso.rotation.y = p.valkyrie && !p.executioner && !p.lumber && s.attackT >= 0 ? Math.min(1, s.attackT / s.hitSpeed) * Math.PI * 2 : 0;
+    const reach = ranged ? -.105*kick : pose(hit,-.049,0,.095);
+    const home = torso.userData.home;
+    torso.position.y = home.y + h * (.013*idle + Math.abs(step)*.038 - .036*pull + .057*landing);
+    torso.position.x = home.x + step * w * (heavy ? .116 : .074);
+    torso.position.z = home.z + reach*h;
+    torso.rotation.x = .034 * idle + reach*1.27 - landing*.18;
+    torso.rotation.z = step*(heavy ? .096 : .063) - (s.turn || 0)*.098;
+    if (p.valkyrie && !p.executioner && !p.lumber && s.attackT >= 0) {
+      const t = Math.min(1,s.attackT/(s.windup + recoveryTime(s.windup,s.hitSpeed)*.77));
+      torso.rotation.y = t*t*(3-2*t) * Math.PI*2;
+    } else {
+      torso.rotation.y = step * .12 + pose(hit,-.34,0,.37)*(ranged ? .35 : 1);
+    }
     armR.rotation.x = p.musket || p.archer ? pose(hit,-.18,-.055,.1) :
       p.wizard ? pose(hit,-.86,-.27,-1.27) : pose(hit,-.84,Math.sin(a.walk)*.28*a.move,1.12);
     armR.rotation.z = p.musket||p.archer||p.bomb||p.giant||p.blowgun ? 0 : .163;
@@ -429,16 +447,22 @@ function royalTroop(type, team) {
     if ((p.mega && !p.skeleton) || p.monk || (p.giant && !p.musket && !p.bowler) || p.brawler) {
       armR.rotation.x = pose(hit,.26,-.23+Math.sin(a.walk)*.23*a.move,-1.54);
     }
-    armL.rotation.x = p.archer ? -.4 : -Math.sin(a.walk) * .3 * a.move;
-    headRig.rotation.y = Math.sin(s.time*1.1+a.seed)*.055*(1-a.move);
-    headRig.rotation.x = -.21 + (p.musket || p.archer ? hit*.08 : -hit*.1);
+    armL.rotation.x = p.archer ? -.4 - pull*.31 : -step*.35 - .26*hit;
+    if (p.archer) armR.rotation.x += pull*.65 - .16*kick;
+    if (p.musket) armR.rotation.x -= kick*.26;
+    if (p.wizard) armL.rotation.x -= .91*Math.max(0,hit) + pull*.41;
+    const tracking = s.aimYaw == null ? Math.sin(s.time*1.38+a.seed)*.126*(1-a.move)
+      : Math.max(-.45,Math.min(.45,Math.sin(s.aimYaw - v.root.rotation.y)));
+    headRig.rotation.y += (tracking - step*.078 - hit*.088 - headRig.rotation.y) * (1 - Math.exp(-12*dt));
+    headRig.rotation.x = -.21 + (ranged ? hit*.08 : -hit*.098) - idle*.041 + (s.flinch || 0)*.124;
     if (p.blowgun) {
       headRig.rotation.y *= .3;
       headRig.rotation.x = hit * .045;
       armR.rotation.x = armL.rotation.x = headRig.rotation.x;
     }
-    cape.rotation.x = .061+a.move*.147+Math.sin(s.time*5+a.seed)*(.025+a.move*.065);
-    cape.rotation.z = Math.sin(a.walk)*.055*a.move;
+    const flutter = Math.sin(s.time*5+a.seed)*(.045+a.move*.093);
+    cape.rotation.x = .051+a.move*.268+flutter+kick*.245+(s.charged ? .235 : 0);
+    cape.rotation.z = Math.sin(a.walk-.7)*.092*a.move - (s.turn || 0)*.26;
     if (s.casting) {
       const lift = Math.sin(Math.PI * s.casting);
       armL.rotation.x -= lift * (p.ember ? 2.45 : 1.2);
@@ -453,22 +477,8 @@ function royalTroop(type, team) {
 function royalTower(type, team) {
   const king = type === 'citadel', w = king ? 3.1 : 2.3, top = king ? 3.5 : 2.8;
   const def = defineModel(`royal-tower:${type}:${team}`, m => {
-    const pal = teamPalette(team), stone = col(0xc9c6b9), edge = col(0xece2ca);
-    const b = m.part('base').paint;
-    b.box(w + .45, .35, w + .4, dark, { at: [0, .175, 0], bevel: .14 });
-    b.box(w, top, w * .85, stone, { at: [0, top / 2 + .25, 0], bevel: .12 });
-    for (let i = 0; i < 4; i++) b.box(w + .04, .055, w * .87, edge, { at: [0, .6 + i * .6, 0], bevel: .025 });
-    for (const x of [-1, 1]) {
-      b.box(.25, top + .1, .25, edge, { at: [x * w * .44, top / 2 + .25, w * .44], bevel: .04 });
-      b.box(.2, .55, .08, dark, { at: [x * w * .28, top * .57, w * .44], bevel: .07 });
-    }
-    b.box(w * .4, top * .55, .08, pal.main, { at: [0, top * .46, w * .45], bevel: .03 });
-    b.extrude([[-.3, .15], [-.2, -.16], [.2, -.16], [.3, .15], [.1, .02], [0, .23], [-.1, .02]], .06, gold, { at: [0, top * .5, w * .5] });
-    b.box(w + .3, .22, w * .95 + .2, pal.main, { at: [0, top + .3, 0], bevel: .065 });
-    for (const side of [-1, 1]) for (let i = -1; i <= 1; i++) {
-      b.box(.48, .5, .4, edge, { at: [i * w * .38, top + .58, side * w * .45], bevel: .055 });
-      b.box(.4, .5, .48, edge, { at: [side * w * .46, top + .58, i * w * .33], bevel: .055 });
-    }
+    const pal = teamPalette(team);
+    keep(m.part('base').paint, w, top, pal, king);
     const turret = m.part('turret', { pivot: [0, top + .4, 0] });
     const chef = type==='royal-chef', duchess = type==='dagger-duchess', cannon = type==='cannoneer';
     const uniform = chef?ivory:duchess?0x673679:cannon?iron:pal.main;
@@ -481,7 +491,6 @@ function royalTower(type, team) {
       turret.paint.ball(.156,.164,.169,skin,{at:[s*.34,top+.904,.281]});
       turret.paint.ball(.211,.179,.188,pal.main,{at:[s*.336,top+.936,0]});
     }
-    b.box(w-.15,.126,w*.766,pal.dark,{at:[0,top+.413,0]});
     if (king||cannon) {
       turretTube(turret.paint,[0,top+.851,.576],king?1.066:.873,1.48);
     } else if (chef) {
@@ -504,9 +513,16 @@ function royalTower(type, team) {
   const v = unitView(type, team, def, { height: UNITS[type].height, deploy: 'none' });
   v.animate = (dt, s) => {
     const t = v.parts.turret;
-    t.rotation.y = s.aimYaw === null ? 0 : aimLocal(v, s, t.rotation.y, 12, dt);
-    t.position.z = s.attackT >= 0 ? -Math.sin(Math.min(1, s.attackT / Math.max(.1, s.hitSpeed)) * Math.PI) * .12 : 0;
-    v.shade = s.hpFrac < .3 ? .75 : 1;
+    const idle = s.active ? Math.sin(s.time * .84 + v.anim.seed) : 0;
+    const recoil = impact(s.attackT,s.windup,king ? .39 : .245);
+    const draw = buildUp(s.attackT,s.windup);
+    t.rotation.y = aimLocal(v,s,t.rotation.y, s.aimYaw == null ? 3 : 14, dt, idle*.205);
+    t.rotation.x = -.17*recoil + .073*draw;
+    const kick = (king || type === 'cannoneer' ? .296 : .162)*recoil;
+    t.position.z = -Math.cos(t.rotation.y)*kick;
+    t.position.x = -Math.sin(t.rotation.y)*kick;
+    t.position.y = t.userData.home.y + .026*idle - .07*draw + .052*recoil;
+    v.shade = s.hpFrac < .3 ? .74 : s.hpFrac < .6 ? .9 : 1;
   };
   return v;
 }

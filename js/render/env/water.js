@@ -1,5 +1,4 @@
-// The aether rift: a glowing stream flowing from a central wellspring toward both ends of the
-// island, where it pours off as luminous falls.
+// Fast spring water flowing from a wellspring to the two open edges of the court.
 import * as THREE from 'three';
 import { AETHER, ISLAND, RIFT_WATER_HALF, RIFT_WATER_Y } from './palette.js';
 import { NOISE_GLSL, WORLD_VERT, OUTPUT_GLSL } from './glsl.js';
@@ -16,17 +15,22 @@ ${NOISE_GLSL}
 void main() {
   float s = abs(vWorld.x);
   float t = clamp(vWorld.z / uHalfW, -1.0, 1.0);
-  float flow = uTime * 1.25;
-  float n1 = envFbm(vec2(s * 0.55 - flow * 0.6, t * 1.4 + 3.1));
-  float n2 = envFbm(vec2(s * 1.3 - flow * 1.3, t * 2.6) + n1 * 1.8);
+  float flow = uTime * 1.09;
+  // Offset the two currents so ripples don't mirror at the centre.
+  float crossFlow = .68 * sin(vWorld.x*.63 + t*1.17 + uTime*.37);
+  float n1 = envFbm(vec2(s * 0.51 - flow * 0.6, t * 1.21 + 3.1 + crossFlow));
+  float n2 = envFbm(vec2(s * .96 - flow * 1.3, t * 2.18 + crossFlow) + n1 * 1.8);
   float ridge = clamp(1.0 - abs(n2 * 2.0 - 1.0), 0.0, 1.0);
   float streak = pow(ridge, 7.0);
   float bank = smoothstep(0.62, 1.0, abs(t));
   float foam = bank * (0.6 + 0.4 * envNoise(vec2(s * 3.0 - flow * 2.0, t * 4.0)));
-  float spring = exp(-s * s * 0.9);
-  vec3 col = mix(uDeep, uMid, smoothstep(0.2, 0.8, n1));
-  col += uBright * (streak * 1.4 + foam * 0.9 + spring * 1.3);
-  col *= 0.92 + 0.08 * sin(uTime * 2.3 + s * 1.7);
+  float filaments = abs(n2-.42);
+  float caustic = 1.-smoothstep(.013,.057,filaments);
+  float shimmer = step(.62,n1)*smoothstep(.45,1.,streak);
+  float bridge = smoothstep(1.21,2.01,abs(abs(vWorld.x-.13)-5.));
+  vec3 col = mix(vec3(.012,.24,.38),vec3(.022,.65,.66),smoothstep(.26,.74,n1));
+  col += uBright*(.19*caustic + .24*streak + .68*foam + .55*shimmer);
+  col *= mix(.36,1.,bridge)*(1.-.35*bank);
   gl_FragColor = vec4(col, 1.0);
   ${OUTPUT_GLSL}
 }
@@ -47,7 +51,7 @@ void main() {
   float streak = smoothstep(0.45, 0.85, n * 0.8 + n2 * 0.35);
   float edge = smoothstep(0.0, 0.18, u) * (1.0 - smoothstep(0.82, 1.0, u));
   float fade = 1.0 - smoothstep(0.35, 1.0, v);
-  float a = edge * fade * (0.45 + 0.55 * streak);
+  float a = edge * fade * (0.62 + 0.38 * streak);
   if (a < 0.004) discard;
   vec3 col = mix(uMid, uBright * 1.6, streak) * (1.15 - 0.5 * v);
   gl_FragColor = vec4(col, a);
@@ -67,7 +71,7 @@ function buildFallsGeometry() {
   for (const e of [-1, 1]) {
     for (let j = 0; j <= nv; j++) {
       const v = j / nv;
-      const x = e * (ISLAND.HW - 0.02 + 1.8 * v);
+      const x = e * (ISLAND.HW - 0.02 + 2.8 * v);
       const y = RIFT_WATER_Y - drop * v * v;
       const spread = RIFT_WATER_HALF * (1 + 0.45 * v);
       for (let i = 0; i <= nu; i++) {

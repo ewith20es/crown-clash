@@ -560,7 +560,7 @@ export class Fx {
           this.puff(ev.x, 0, ev.z, 8, r, 0.8, 0.9, 0.55, COL.dust, 0.5);
         } else {
           this.decal(this.dT, ev.x, ev.z, r * 0.6, r * 2.0, 0.55, tg, 0.9, D_RING, 0.18, 0.25);
-          this.puff(ev.x, 0, ev.z, 3 + r * 4, r * 0.8, 0.5, 0.7, 0.35 + r * 0.3, COL.dust, 0.45);
+          this.burst(ev.x, .4, ev.z, 4, 1.45, 1.5, .35, .13, tg, 2, 1);
         }
         break;
       }
@@ -572,7 +572,13 @@ export class Fx {
         if (ev.projKind === 'shell') this.puff(ev.x, ev.y, ev.z, 5, 0.2, 1.5, 0.9, 0.35, COL.smoke, 0.6);
         break;
       }
-      case 'impact': this.impact(ev, tg); break;
+      case 'impact': {
+        const source = ev.sourceId && world.getEntity(ev.sourceId);
+        if (source && !this.stage.reducedMotion && source.kind === 'unit' && !source.def.kamikaze
+            && (ev.attackFx === 'slash' || ev.attackFx === 'smash')) this.sweep(source,ev,tg);
+        this.impact(ev, tg);
+        break;
+      }
       case 'chain': {
         const pts = ev.points || [];
         for (let k = 0; k + 1 < pts.length; k++) {
@@ -659,6 +665,43 @@ export class Fx {
         this.glow(ev.x, 4, ev.z, 0, 0, 0, 0.45, 3, 5, COL.white, 1);
         break;
       default: break;
+    }
+  }
+
+  // Tapered arcs go through the actual contact point. The progressively
+  // longer segment lifetimes let the trailing edge dissipate first.
+  sweep(source, ev, color) {
+    const yaw = Math.atan2(ev.x-source.x, ev.z-source.z);
+    const r = Math.max(.53, Math.min(1.58, Math.hypot(ev.x-source.x, ev.z-source.z)));
+    const area = ev.splash > 0;
+    const arc = area ? 2.82 : 1.93;
+    const side = source.id % 2 ? -1 : 1;
+    const count = this.q < .85 ? 6 : 10;
+    const y = Math.max(.32,Math.min(ev.y || .5, (source.def.height||1.4)*.68 + source.y));
+    let px, py, pz;
+    for (let j=0; j<=count; j++) {
+      const u = j/count;
+      const a = yaw + (u-.68)*arc*side;
+      const x = source.x + r*Math.sin(a), z = source.z + r*Math.cos(a);
+      const h = y + (area ? .11 : .66)*(.53-u);
+      if (j) {
+        const thickness = .016 + .058*Math.sin(Math.PI*(j-.5)/count);
+        this.seg(this.sT,px,py,pz,x,h,z,thickness,color,.74,.073+u*.109);
+      }
+      px = x; py = h; pz = z;
+    }
+  }
+
+  footfall(e, x, z, landing) {
+    const r = e.radius * UNIT_VISUAL_SCALE;
+    if (landing) {
+      this.puff(x,.06,z,3+r*4,r*.86,.56,.45,.32+r*.3,COL.dust,.47);
+      this.shockwave(x,z,r*1.83,TEAM_GLOW[e.team],.32,.089,.72);
+    } else if (!e.charged && r > .35 && Math.random() < .72*this.q) {
+      const a = e.facing, step = (Math.random()-.5)*r;
+      const px = x-.5*r*Math.sin(a)+step*Math.cos(a);
+      const pz = z-.5*r*Math.cos(a)-step*Math.sin(a);
+      this.smoke(px,.07,pz,0,.37,0,.39,.12,.23+r*.32,COL.dust,.25);
     }
   }
 
@@ -981,6 +1024,14 @@ export class Fx {
       const x = e.drawX ?? e.px + (e.x - e.px) * alpha, y = e.drawY ?? e.py + (e.y - e.py) * alpha, z = e.drawZ ?? e.pz + (e.z - e.pz) * alpha;
       const h = (e.def.height || 1.4) * vs;
       const r = (e.radius || 0.5) * vs;
+      if (e.kind === 'tower' && e.hp < e.maxHp*.44 && !this.stage.reducedMotion) {
+        const critical = e.hp < e.maxHp*.2;
+        if (Math.random() < dt * (critical ? 6 : 2)*this.q) {
+          const edge = e.id % 2 ? -1 : 1;
+          this.smoke(x + edge*r*.56, y + h*.66, z, edge*.28,1.48,.2,1.35,.24,.81,COL.smoke,critical ? .64 : .38);
+          if (critical) this.glow(x+edge*r*.56,y+h*.62,z,rand(-.3,.3),1.3,0,.62,.18,0,COL.fireCore,1);
+        }
+      }
       if (e.championState) {
         const color = e.championState === 'cloak' ? COL.violet : COL.pink;
         this.decal(this.dF, x, z, r*1.5, r*1.5, 0, color, .75, D_DASH, .08, .15, time);

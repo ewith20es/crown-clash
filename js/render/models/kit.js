@@ -98,6 +98,7 @@
 
 import * as THREE from 'three';
 import { TEAMS } from '../../config.js';
+import { recoveryTime } from '../motion.js';
 import { UNITS } from '../../data/cards.js';
 
 const TAU = Math.PI * 2;
@@ -155,10 +156,11 @@ export function swing(attackT, windup, hitSpeed) {
     const u = (attackT - a) / (w - a);
     return 2 * u * u * u - 1;
   }
-  let rec = ((hitSpeed > 0 ? hitSpeed : 1) - w) * 0.7;
-  rec = rec < 0.14 ? 0.14 : rec > 0.5 ? 0.5 : rec;
-  const u = (attackT - w) / rec;
-  return u >= 1 ? 0 : 1 - u * u * (3 - 2 * u);
+  // Hold contact for two or three display frames before following through.
+  const rec = recoveryTime(w,hitSpeed);
+  const u = Math.max(0, ((attackT - w) / rec - .11) / .89);
+  if (u >= 1) return 0;
+  return (1 - u * u * (3 - 2*u)) * Math.cos(2.08 * u);
 }
 
 /** Maps a swing() value onto three key values: `back` at −1, `rest` at 0, `strike` at +1. */
@@ -185,8 +187,9 @@ export function walkLegs(a, legL, legR, amp = 0.6, lift = 0.05) {
   const sn = Math.sin(a.walk), cs = Math.cos(a.walk), m = a.move;
   legL.rotation.x = -sn * amp * m;
   legR.rotation.x = sn * amp * m;
-  legL.position.y = legL.userData.home.y + (cs > 0 ? cs : 0) * lift * m;
-  legR.position.y = legR.userData.home.y + (cs < 0 ? -cs : 0) * lift * m;
+  // The toe clears the ground on its forward stroke. Stay planted on return.
+  legL.position.y = legL.userData.home.y + Math.max(0,cs) ** 2 * lift * m;
+  legR.position.y = legR.userData.home.y + Math.max(0,-cs) ** 2 * lift * m;
 }
 
 /** Turret helper: damps `cur` toward the LOCAL yaw of s.aimYaw (or `rest` when there is no target). */
@@ -201,6 +204,7 @@ export const IDLE_STATE = Object.freeze({
   time: 0, state: 'idle', stateTime: 0, deployFrac: 1, moveSpeed: 0, attackT: -1, windup: 0.3, hitSpeed: 1,
   hpFrac: 1, frozen: false, stunned: false, slowed: false, hasted: false, active: true, aimYaw: null,
   lifeFrac: 1, charged: false, hop: 0, shieldFrac: 1, rampT: 0, beam: false,
+  flinch: 0, flinchSide: 1, turn: 0,
 });
 
 // ───────────────────────────── colours ─────────────────────────────
@@ -1009,6 +1013,27 @@ function blobGeometry() {
 
 const materials = {};
 
+// Hand-painted variation is fixed to each moving part. Fade fine detail at
+// distance so it doesn't crawl on low-resolution screens. A cool edge light
+// separates silhouettes from a busy lane without an outline render pass.
+function paintedFinish(shader) {
+  shader.vertexShader = 'varying vec3 vPaintPos;\n' + shader.vertexShader
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\n vPaintPos = position;');
+  shader.fragmentShader = 'varying vec3 vPaintPos;\n' + shader.fragmentShader
+    .replace('#include <color_fragment>', `
+      #include <color_fragment>
+      vec3 pigment = vPaintPos * vec3(10., 23., 9.);
+      float daub = sin(pigment.y + .8 * sin(pigment.x + pigment.z)) * cos(.71*pigment.x - pigment.z);
+      float fine = 1.0 - smoothstep(1.4, 5.5, length(fwidth(pigment)));
+      diffuseColor.rgb *= 1. + .062 * fine * daub;
+    `)
+    .replace('#include <opaque_fragment>', `
+      float rimLight = 1. - clamp(dot(normal,normalize(vViewPosition)),0.,1.);
+      outgoingLight += vec3(.096,.16,.22)*rimLight*rimLight*max(0.,.58+normal.y*.42);
+      #include <opaque_fragment>
+    `);
+}
+
 /**
  * Shared materials: 'paint' | 'metal' | 'glow' | 'ghost0' | 'ghost1' | 'shadow' | 'shadowFly'.
  * Never dispose or mutate these.
@@ -1045,6 +1070,7 @@ export function material(kind) {
       kind = 'paint';
       m = materials.paint || new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.08 });
   }
+  if (kind === 'paint' || kind === 'metal') m.onBeforeCompile = paintedFinish;
   materials[kind] = m;
   return m;
 }
@@ -1054,7 +1080,12 @@ export function material(kind) {
 const pools = { paint: [], metal: [], glow: [] };
 
 function takeClone(kind) {
-  return pools[kind].pop() || material(kind).clone();
+  const pooled = pools[kind].pop();
+  if (pooled) return pooled;
+  const source = material(kind);
+  const clone = source.clone();
+  clone.onBeforeCompile = source.onBeforeCompile;
+  return clone;
 }
 
 function giveBack(kind, m) {
@@ -1326,7 +1357,21 @@ export class ModelView {
       wz = Math.sin(s.time * 23 + a.seed) * 0.07;
       wx = Math.sin(s.time * 17 + a.seed) * 0.05;
     }
-    rig.position.set(shake, y, 0);
+    const flinch = s.flinch || 0;
+    if (!frozen && !this._deploying) {
+      const mobile = this.kind === 'unit';
+      const force = flinch * (mobile ? 1 : .25);
+      // Move the local rig around its base. Hit boxes and floor rings stay put.
+      wx -= force*.215;
+      wz += (s.flinchSide || 1)*force*.096 - (s.turn || 0)*.162;
+      sy *= 1 - Math.abs(force)*.096;
+      sx *= 1 + Math.abs(force)*.055;
+      if (mobile) {
+        wx += a.move * (s.charged ? .205 : .06);
+        if (this.flying) y += Math.sin(s.time*3.8+a.seed)*.061;
+      }
+    }
+    rig.position.set(shake, y, this.kind === 'unit' ? -flinch*.092 : 0);
     rig.scale.set(sx, sy, sx);
     rig.rotation.x = wx;
     rig.rotation.z = wz;
@@ -1372,8 +1417,8 @@ export class ModelView {
       er += 0.22 * p; eg += 0.11 * p; eb += 0.02 * p;
     }
     if (this._flash > 0) {
-      const w = 0.95 * (this._flash / FLASH_TIME);
-      er += w; eg += w; eb += w;
+      const w = .69 * (this._flash / FLASH_TIME) ** 1.5;
+      er += w; eg += w*.81; eb += w*.57;
     }
     const mp = this._ownPaint, mm = this._ownMetal;
     if (mp) { mp.color.setRGB(r, g, b); mp.emissive.setRGB(er, eg, eb); }

@@ -1,222 +1,163 @@
-// Procedural turf texture: meadow margins, one-tile checker on the play field tinted per team,
-// paved sandstone lanes / citadel courts and team trim lines.
+// The playing surface uses world units, including the centres of the deployment
+// tiles. Bake the inlaid courts and irregular limestone once, then sample them
+// over a separately tiled, mipmapped grass material in the ground shader.
 import * as THREE from 'three';
-import { ARENA, TEAMS, towerPosition } from '../../config.js';
+import { ARENA, towerPosition } from '../../config.js';
 import { ISLAND } from './palette.js';
-import { rng } from './util.js';
+import { rng, withTime } from './util.js';
+import { NOISE_GLSL } from './glsl.js';
 
-const PPU = 40; // texture pixels per world unit
+const TAU = 2*Math.PI;
+const { HW, HL } = ISLAND;
 
-function makeCanvas(w, h) {
-  if (typeof OffscreenCanvas !== 'undefined' && typeof document === 'undefined') return new OffscreenCanvas(w, h);
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  return c;
-}
-
-function hex(c) {
-  return '#' + c.toString(16).padStart(6, '0');
-}
-
-function rgba(c, a) {
-  return `rgba(${(c >> 16) & 255},${(c >> 8) & 255},${c & 255},${a})`;
-}
-
-/** Paints the turf and returns the canvas (size ≈ 900 × 1420). */
-export function paintTurfCanvas(seed = 11) {
+export function paintTurfCanvas(seed=11, resolution=56) {
   const rand = rng(seed);
-  const { HW, HL } = ISLAND;
-  const W = Math.round(2 * HW * PPU);
-  const H = Math.round(2 * HL * PPU);
-  const cv = makeCanvas(W, H);
-  const g = cv.getContext('2d');
-  const X = (x) => (x + HW) * PPU;
-  const Z = (z) => (z + HL) * PPU;
-  const AW = ARENA.HALF_W;
-  const AL = ARENA.HALF_L;
-
-  // 1 — meadow base with soft mottling
-  g.fillStyle = '#4b9658';
-  g.fillRect(0, 0, W, H);
-  for (let i = 0; i < 420; i++) {
-    const x = rand() * W;
-    const y = rand() * H;
-    const r = (0.5 + rand() * 1.6) * PPU;
-    const light = rand() < 0.5;
-    const grad = g.createRadialGradient(x, y, 0, x, y, r);
-    grad.addColorStop(0, light ? 'rgba(150,210,120,0.10)' : 'rgba(20,70,40,0.10)');
-    grad.addColorStop(1, 'rgba(0,0,0,0)');
-    g.fillStyle = grad;
-    g.fillRect(x - r, y - r, 2 * r, 2 * r);
-  }
-  // team tint on each half's meadow
-  g.fillStyle = rgba(TEAMS[0].main, 0.05);
-  g.fillRect(0, Z(0), W, H - Z(0));
-  g.fillStyle = rgba(TEAMS[1].glow, 0.05);
-  g.fillRect(0, 0, W, Z(0));
-
-  // 2 — play-field checker (two close greens per team, slight per-tile variation)
-  const tiles = [
-    // team 1 (−z, Ember): warmer yellow-green
-    { a: [96, 44, 47], b: [96, 42, 43] },
-    // team 0 (+z, Azure): cooler teal-green
-    { a: [138, 38, 47], b: [138, 36, 43] },
-  ];
-  for (let iz = -AL; iz < AL; iz++) {
-    if (iz >= -ARENA.RIFT_HALF && iz < ARENA.RIFT_HALF) continue;
-    const pal = iz >= 0 ? tiles[1] : tiles[0];
-    for (let ix = -AW; ix < AW; ix++) {
-      const odd = ((ix + iz) & 1) !== 0;
-      const [h, s, l] = odd ? pal.b : pal.a;
-      const j = (rand() - 0.5) * 2.4;
-      g.fillStyle = `hsl(${h + (rand() - 0.5) * 3}, ${s}%, ${l + j}%)`;
-      g.fillRect(X(ix), Z(iz), PPU + 0.5, PPU + 0.5);
-    }
-  }
-
-  // grass speckle over everything
-  for (let i = 0; i < 26000; i++) {
-    const x = rand() * W;
-    const y = rand() * H;
-    const v = rand();
-    g.fillStyle = v < 0.5 ? 'rgba(20,60,30,0.16)' : 'rgba(210,250,170,0.11)';
-    g.fillRect(x, y, 1.2, 2.2 + rand() * 1.6);
-  }
-
-  // 3 — soft dark vignette along the play-field edges and the rift banks
-  const edge = (x0, y0, x1, y1, rx, ry, rw, rh, a) => {
-    const gr = g.createLinearGradient(x0, y0, x1, y1);
-    gr.addColorStop(0, `rgba(8,40,22,${a})`);
-    gr.addColorStop(1, 'rgba(8,40,22,0)');
-    g.fillStyle = gr;
-    g.fillRect(rx, ry, rw, rh);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(2*HW*resolution);
+  canvas.height = Math.round(2*HL*resolution);
+  const g = canvas.getContext('2d');
+  g.setTransform(canvas.width/(2*HW),0,0,canvas.height/(2*HL),canvas.width/2,canvas.height/2);
+  const circle = (x,z,r,color) => {
+    g.beginPath(); g.arc(x,z,r,0,TAU); g.fillStyle=color; g.fill();
   };
-  const v = 1.3 * PPU;
-  edge(X(-AW), 0, X(-AW) + v, 0, X(-AW), Z(-AL), v, Z(AL) - Z(-AL), 0.3);
-  edge(X(AW), 0, X(AW) - v, 0, X(AW) - v, Z(-AL), v, Z(AL) - Z(-AL), 0.3);
-  edge(0, Z(-AL), 0, Z(-AL) + v, X(-AW), Z(-AL), X(AW) - X(-AW), v, 0.3);
-  edge(0, Z(AL), 0, Z(AL) - v, X(-AW), Z(AL) - v, X(AW) - X(-AW), v, 0.3);
-  edge(0, Z(1), 0, Z(1) + v * 0.7, X(-HW), Z(1), W, v * 0.7, 0.35);
-  edge(0, Z(-1), 0, Z(-1) - v * 0.7, X(-HW), Z(-1) - v * 0.7, W, v * 0.7, 0.35);
-
-  // 4 — paved lanes and courts: mask → brick layer → composite with a soft drop shadow
-  const mask = makeCanvas(W, H);
-  const m = mask.getContext('2d');
-  m.fillStyle = '#fff';
-  m.strokeStyle = '#fff';
-  m.lineCap = 'round';
-  const laneHalf = 1.05;
-  for (const team of [0, 1]) {
-    const sgn = team === 0 ? 1 : -1;
-    const cit = towerPosition(team, 'citadel');
-    for (const slot of ['left', 'right']) {
-      const sp = towerPosition(team, slot);
-      const z0 = Math.min(sgn * 1.0, sp.z);
-      const z1 = Math.max(sgn * 1.0, sp.z);
-      roundRect(m, X(sp.x - laneHalf), Z(z0), 2 * laneHalf * PPU, (z1 - z0) * PPU, 0.25 * PPU);
-      m.fill();
-      m.beginPath();
-      m.arc(X(sp.x), Z(sp.z), 2.35 * PPU, 0, Math.PI * 2);
-      m.fill();
-      m.lineWidth = 1.0 * PPU;
-      m.beginPath();
-      m.moveTo(X(cit.x), Z(cit.z));
-      m.lineTo(X(sp.x), Z(sp.z));
-      m.stroke();
+  const slab = (x,z,w,h,r,color) => {
+    g.beginPath(); g.roundRect(x,z,w,h,r); g.fillStyle=color; g.fill();
+  };
+  const stone = (x,z,w,h,tint) => {
+    g.save();
+    g.translate(x,z);
+    g.rotate((rand()-.5)*.09);
+    const left=-w*.5, top=-h*.5, r=Math.min(h*.28,.105);
+    slab(left,top+.07,w,h,r,'#4f482b44');
+    slab(left,top+.034,w,h,r,'#96703f');
+    slab(left,top,w,h,r,'#fff0ba');
+    slab(left+.018,top+.045,w-.024,h-.054,r*.85,tint);
+    g.fillStyle='#875a2a25';
+    for (let i=0;i<6;i++) {
+      const size=rand()*.038;
+      circle((rand()-.5)*w*.78,(rand()-.5)*h*.66,size,'#905e3828');
     }
-    m.beginPath();
-    m.arc(X(cit.x), Z(cit.z), 2.9 * PPU, 0, Math.PI * 2);
-    m.fill();
-  }
-
-  const layer = makeCanvas(W, H);
-  const b = layer.getContext('2d');
-  b.fillStyle = '#9e7c4f';
-  b.fillRect(0, 0, W, H);
-  const bw = 0.5 * PPU;
-  const bh = 0.5 * PPU;
-  for (let row = 0; row * bh < H; row++) {
-    const off = (row & 1) ? bw * 0.5 : 0;
-    for (let x = -off; x < W; x += bw) {
-      const l = 74 + (rand() - 0.5) * 9;
-      const h = 36 + (rand() - 0.5) * 8;
-      b.fillStyle = `hsl(${h}, ${48 + (rand() - 0.5) * 10}%, ${l}%)`;
-      b.fillRect(x + 1.2, row * bh + 1.2, bw - 2.4, bh - 2.4);
-      if (rand() < 0.35) {
-        b.fillStyle = 'rgba(255,248,225,0.35)';
-        b.fillRect(x + 2, row * bh + 2, bw - 4, 2);
+    g.restore();
+  };
+  for (const team of [0,1]) {
+    const side = team ? -1 : 1;
+    const dye = team ? '#bc3942' : '#286fbc';
+    const light = team ? '#fa7852' : '#6cc7ef';
+    const flagstone = () => 'hsl('+(37+7*rand())+' 59% '+(68+rand()*10)+'%)';
+    for (const sign of [-1,1]) {
+      const lane = sign*ARENA.BRIDGE_X;
+      const makePath = (x,z,len,width,angle) => {
+        g.save();
+        g.translate(x,z);
+        g.rotate(angle);
+        const halo = g.createLinearGradient(-width*.8,0,width*.8,0);
+        for (const [v,c] of [[0,'#55552700'],[.17,'#8e713893'],[.31,'#b49150'],[.7,'#b49150'],[.84,'#8e713893'],[1,'#55552700']]) halo.addColorStop(v,c);
+        g.fillStyle=halo;
+        g.fillRect(-width*.8,0,width*1.6,len);
+        const rows = Math.ceil(len/.61), h=len/rows;
+        for (let row=0;row<rows;row++) {
+          const split = width*(.34+rand()*.32);
+          const pieces = row%2 ? [width*.3,width*.42,width*.28] : [split,width-split];
+          let a=-width*.5;
+          for (const w of pieces) {
+            const gap = .03+rand()*.045;
+            stone(a+w/2, (row+.5)*h, w-gap, h-.04, flagstone());
+            a+=w;
+          }
+          for (const s of [-1,1]) {
+            if (rand()<.33) stone(s*(width*.5+.13),row*h+rand()*.5,.12+rand()*.12,.12+rand()*.15,flagstone());
+            if (rand()<.65) {
+              for (let blade=0;blade<4;blade++) {
+                const bx=s*(width*.5+.07)+rand()*.1, bz=row*h+.19;
+                g.beginPath();g.moveTo(bx,bz);g.lineTo(bx-.09+rand()*.21,bz-.16*rand());g.lineTo(bx+.05,bz+.022);
+                g.fillStyle=blade%2?'#a7c344':'#669836';g.fill();
+              }
+            }
+          }
+        }
+        g.restore();
+      };
+      makePath(lane,side,7.5,2.08,team ? Math.PI : 0);
+      makePath(0,side*12,5.9,1.26,Math.atan2(-lane,-3.5*side));
+    }
+    for (const slot of ['citadel','left','right']) {
+      const {x,z} = towerPosition(team,slot);
+      const r = slot==='citadel' ? 2.65 : 2.04;
+      const shade=g.createRadialGradient(x,z,r-.2,x,z,r+.54);
+      shade.addColorStop(0,'#283b2ddd');shade.addColorStop(1,'#283b2d00');
+      circle(x,z,r+.54,shade);
+      circle(x,z+.08,r+.05,'#805633');
+      circle(x,z,r+.04,'#f4d998');
+      circle(x,z,r,'#9b7649');
+      g.save();
+      g.translate(x,z);
+      for (let j=0;j<20;j++) {
+        const a=TAU*j/20;
+        g.beginPath();
+        g.arc(0,0,r-.03,a+.012,a+TAU/20-.012);
+        g.arc(0,0,r-.31,a+TAU/20-.012,a+.012,true);
+        g.closePath();
+        g.fillStyle=j%5===2?light:flagstone();g.fill();
       }
+      g.restore();
+      circle(x,z,r-.33,dye);
+      circle(x,z,r-.46,'#f7cd6f');
+      circle(x,z,r-.52,'#b7955c');
+      circle(x,z,r-.64,'#68553f');
+    }
+    // Small flowers at the outer edges only. Keep the lanes easy to read.
+    for (let i=0;i<144;i++) {
+      const x=(rand()<.5?-1:1)*(8.6+rand()*1.95), z=side*(1.5+rand()*13.2);
+      const c=rand()<.45?light:rand()<.66?'#ffdf68':'#fff4d2';
+      for (let j=0;j<3;j++) circle(x+rand()*.18,z+rand()*.14,.025+rand()*.05,c);
     }
   }
-  b.globalCompositeOperation = 'destination-in';
-  b.drawImage(mask, 0, 0);
-  b.globalCompositeOperation = 'source-over';
-
-  g.save();
-  g.shadowColor = 'rgba(40,28,8,0.6)';
-  g.shadowBlur = 0.35 * PPU;
-  g.shadowOffsetY = 0.06 * PPU;
-  g.drawImage(layer, 0, 0);
-  g.restore();
-
-  // 5 — team trim lines just outside the play field
-  for (const team of [0, 1]) {
-    const sgn = team === 0 ? 1 : -1;
-    const zIn = sgn * ARENA.RIFT_HALF;
-    const zOut = sgn * (AL + 0.12);
-    const za = Math.min(zIn, zOut);
-    const zb = Math.max(zIn, zOut);
-    g.fillStyle = rgba(TEAMS[team].main, 0.85);
-    const t = 0.09 * PPU;
-    g.fillRect(X(-AW - 0.12) - t / 2, Z(za), t, (zb - za) * PPU);
-    g.fillRect(X(AW + 0.12) - t / 2, Z(za), t, (zb - za) * PPU);
-    g.fillRect(X(-AW - 0.12), Z(zOut) - t / 2, (2 * AW + 0.24) * PPU, t);
-  }
-
-  // 6 — flowers on the meadow margins (outside the play field and the hedge)
-  const flowerCols = [
-    [hex(TEAMS[0].light), hex(TEAMS[0].glow), '#ffffff', '#ffe27a'],
-    [hex(TEAMS[1].light), hex(TEAMS[1].glow), '#ffffff', '#ff9ec4'],
-  ];
-  for (let i = 0; i < 1500; i++) {
-    const x = (rand() * 2 - 1) * (HW - 0.2);
-    const z = (rand() * 2 - 1) * (HL - 0.2);
-    if (Math.abs(x) < AW + 0.75 && Math.abs(z) < AL + 0.75) continue;
-    if (Math.abs(z) < 1.2) continue;
-    const cols = flowerCols[z > 0 ? 0 : 1];
-    g.fillStyle = cols[Math.floor(rand() * cols.length)];
-    const r = (0.035 + rand() * 0.045) * PPU;
-    g.beginPath();
-    g.arc(X(x), Z(z), r, 0, Math.PI * 2);
-    g.fill();
-  }
-
-  return cv;
+  return canvas;
 }
 
-function roundRect(ctx, x, y, w, h, r) {
-  const rr = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + rr, y);
-  ctx.lineTo(x + w - rr, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
-  ctx.lineTo(x + w, y + h - rr);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
-  ctx.lineTo(x + rr, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
-  ctx.lineTo(x, y + rr);
-  ctx.quadraticCurveTo(x, y, x + rr, y);
-  ctx.closePath();
+export function setCourtResolution(ground,renderer,low) {
+  ground.map?.dispose();
+  ground.map = new THREE.CanvasTexture(paintTurfCanvas(11,low ? 32 : 56));
+  ground.map.colorSpace = THREE.SRGBColorSpace;
+  ground.map.anisotropy = Math.min(8,renderer.capabilities.getMaxAnisotropy());
 }
 
-export function createTurfTexture(renderer) {
-  const canvas = paintTurfCanvas();
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = Math.min(8, renderer?.capabilities?.getMaxAnisotropy?.() || 1);
-  tex.wrapS = THREE.ClampToEdgeWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.needsUpdate = true;
-  return tex;
+export function fieldMaterial(renderer,time,low) {
+  const ground = new THREE.MeshStandardMaterial({roughness:.94});
+  setCourtResolution(ground,renderer,low);
+  const turf = new THREE.TextureLoader().load(new URL('../../../assets/highlands/turf.webp',import.meta.url).href);
+  turf.wrapS = turf.wrapT = THREE.RepeatWrapping;
+  turf.colorSpace = THREE.SRGBColorSpace;
+  turf.anisotropy = ground.map.anisotropy;
+  withTime(ground,time,'highlands-court', shader => {
+    shader.uniforms.turf={value:turf};
+    shader.vertexShader = 'varying vec2 vField;\n'+shader.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\n vField=position.xz;');
+    shader.fragmentShader = `varying vec2 vField;
+      uniform sampler2D turf;
+      uniform float uTime;
+      ${NOISE_GLSL}
+      `+shader.fragmentShader.replace('#include <map_fragment>',`
+        vec2 q = vField;
+        vec3 leaf = texture2D(turf,q*vec2(.135,.13)).rgb;
+        vec3 meadow = leaf * vec3(.94,.98,1.1) + vec3(.016,.024,.043);
+        float grade = envNoise(q*.41) + .38*envNoise(q*1.42);
+        float tile = mod(dot(floor(q+.5),vec2(1.)),2.);
+        float line = max(abs(fract(q.x+.5)-.5),abs(fract(q.y+.5)-.5));
+        float field = 1.-smoothstep(8.35,9.45,abs(q.x));
+        float check = mix(.876,1.1,tile) - .032*smoothstep(.44,.505,line);
+        meadow *= mix(.83,check,field)*(.875+.17*grade);
+        meadow = mix(meadow,meadow*vec3(.81,1.,1.26),smoothstep(1.,13.,q.y));
+        vec4 pave = texture2D(map,vMapUv);
+        vec3 col = mix(meadow,pave.rgb*(.96+.07*envNoise(q*7.)),pave.a);
+        float margin = min(10.25-abs(q.x),15.9-abs(q.y));
+        float contact = smoothstep(-.36,1.05,margin)*smoothstep(.91,1.6,abs(q.y));
+        vec2 drift = q*.108+vec2(uTime*.031,-uTime*.019);
+        float cloud = smoothstep(.44,.87,envNoise(drift)*.72+envNoise(drift*2.3)*.28);
+        col *= mix(vec3(.45,.62,.77),vec3(1.),contact) * (1.-.155*cloud);
+        diffuseColor.rgb *= col;
+      `);
+  });
+  ground.addEventListener('dispose',()=>{ ground.map.dispose(); turf.dispose(); });
+  return ground;
 }

@@ -158,6 +158,16 @@ test('bot holds a grab without targets, then activates both champion abilities i
   assert.ok(!k.abilityUsed);
   w.addEntity('warden',1,4,5);
   think();think();
+  assert.ok(!k.abilityUsed && !q.abilityUsed, 'no instant response within two frames');
+  const actions=[];
+  for (let tick=0;tick<105;tick++) {
+    w.step();
+    const before=(k.abilityUsed||0)+(q.abilityUsed||0);
+    think();
+    if ((k.abilityUsed||0)+(q.abilityUsed||0)>before) actions.push(w.time);
+  }
   assert.equal(k.abilityUsed,1);
   assert.equal(q.abilityUsed,1);
+  assert.equal(actions.length,2);
+  assert.ok(actions[1]-actions[0]>=bot.p.gap[0]*bot.p.urgentGap-1e-6);
 });

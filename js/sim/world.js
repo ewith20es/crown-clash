@@ -100,6 +100,9 @@ export class World {
     this.rollers = [];
     this.pending = [];
     this.stats = [mkStats(), mkStats()];
+    // Visible receipts only. Observers can count a rotation without access to the hand,
+    // the next card, the remaining deck, or the event queue owned by the renderer.
+    this.recentPlays = [[], []];
 
     this._map = new Map();
     this._events = [];
@@ -221,6 +224,9 @@ export class World {
     const st = this.stats[team];
     st.aetherSpent += cost;
     st.cardsPlayed += 1;
+    const history = this.recentPlays[team];
+    history.push({ number: st.cardsPlayed, time: this.time, cardId: card.id, cost });
+    if (history.length > MATCH.DECK_SIZE) history.shift();
     for (const king of this.entities) {
       if (!king.alive || king.team === team || !king.def.rageCards || king.championState === 'rage') continue;
       king.rageCount = (king.rageCount || 0) + 1;
@@ -913,7 +919,7 @@ export class World {
           x: t.x, z: t.z, timeLeft: def.iceBlastDelay,
           spell: { kind: 'stasis', duration: def.onHit.freeze, radius: def.splash, damage: dmg, towerMult: def.towerDmgMult } });
       }
-      this._emit({ type: 'impact', team: e.team, sourceType: e.type, projKind: null, attackFx: def.attackFx, splash: def.splash, x: e.x, y: e.y, z: e.z });
+      this._emit({ type: 'impact', sourceId: e.id, team: e.team, sourceType: e.type, projKind: null, attackFx: def.attackFx, splash: def.splash, x: e.x, y: e.y, z: e.z });
       this._kill(e);
       return;
     }
@@ -921,7 +927,7 @@ export class World {
     if (def.splash > 0) this._areaHit(def, e.team, t.x, t.z, def.splash, dmg, e.x, e.z, e.type);
     else this._hitOne(def, e.team, t, dmg, e.x, e.z, e.type);
     this._emit({
-      type: 'impact', team: e.team, sourceType: e.type, projKind: null, attackFx: def.attackFx,
+      type: 'impact', sourceId: e.id, team: e.team, sourceType: e.type, projKind: null, attackFx: def.attackFx,
       splash: def.splash, x: t.x, y: t.y + t.def.height * 0.5, z: t.z,
     });
   }
@@ -937,7 +943,7 @@ export class World {
       this._hitOne(def, e.team, cur, dmg, e.x, e.z, e.type);
       S.push(cur);
       points.push({ x: cur.x, y: aimY(cur), z: cur.z });
-      this._emit({ type: 'impact', team: e.team, sourceType: e.type, projKind: null, attackFx: def.attackFx, splash: 0, x: cur.x, y: aimY(cur), z: cur.z });
+      this._emit({ type: 'impact', sourceId: e.id, team: e.team, sourceType: e.type, projKind: null, attackFx: def.attackFx, splash: 0, x: cur.x, y: aimY(cur), z: cur.z });
       if (S.length >= count) break;
       const E = this.entities;
       let best = null;
@@ -961,7 +967,7 @@ export class World {
     const lob = !!def.lob;
     const hd = Math.max(0.1, dist(e, t));
     const p = {
-      id: this._newId(), kind: def.projectile, team: e.team, sourceType: e.type,
+      id: this._newId(), kind: def.projectile, team: e.team, sourceId: e.id, sourceType: e.type,
       x: e.x, y: sy, z: e.z, px: e.x, py: sy, pz: e.z,
       targetId: t.id, tx: t.x, ty: lob ? t.y : aimY(t), tz: t.z, sx: e.x, sy, sz: e.z,
       speed: def.projSpeed, splash: def.splash, lob, progress: 0, alive: true,

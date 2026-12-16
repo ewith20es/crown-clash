@@ -2,6 +2,7 @@
 // so balance changes flow through without touching the AI. Pure data, no DOM, no three.js.
 
 import { CARDS, UNITS } from '../data/cards.js';
+import { modifiedUnit } from '../data/modifiers.js';
 
 /** Aether worth of one unit that never appears on a card of its own. */
 const SPAWNED_VALUE = { sproutling: 0.7, mite: 0.375 };
@@ -22,7 +23,7 @@ function traitsOf(type, def, value) {
     kind: def.kind,
     flying: !!def.flying,
     siege: def.targets === 'buildings',      // ignores troops
-    hitsAir: def.dmg > 0 && def.targets === 'both' && !def.lob,
+    hitsAir: def.dmg > 0 && def.targets === 'both',
     splash: def.splash > 0 || !!def.chain,
     ranged,
     light: hp <= 320,                        // dies to small area damage
@@ -47,12 +48,13 @@ for (const type of Object.keys(UNITS)) {
 }
 Object.freeze(UNIT_TRAITS);
 
-function cardInfo(card) {
+export function cardInfo(card) {
   const spell = card.spell || null;
   const pod = !!spell && spell.kind === 'seedpod';
   const unitType = card.unit || (pod ? spell.unit : null);
-  const def = unitType ? UNITS[unitType] : null;
-  const T = unitType ? UNIT_TRAITS[unitType] : null;
+  const base = UNITS[unitType];
+  const def = base && card.mods ? modifiedUnit(base, card.mods) : base;
+  const T = def && card.mods ? traitsOf(unitType, def, UNIT_TRAITS[unitType].value) : UNIT_TRAITS[unitType];
   const count = card.unit ? card.count : pod ? spell.count : 0;
   const building = !!def && def.kind === 'building';
   const dpsPerCost = T ? (T.dps * Math.max(1, count)) / card.cost : 0;

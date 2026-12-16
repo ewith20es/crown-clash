@@ -3,7 +3,7 @@ import { CARD_INFO, UNIT_TRAITS } from './cardinfo.js';
 
 // The same player-relative encoding is used for the rival, headless games and human moves.
 // Only visible pieces and the acting player's resources are read.
-export function readBoard(world, team) {
+export function readBoard(world, team, entities = world.entities) {
   const sign = teamSign(team);
   const lanes = [-1, 1].map(side => {
     const slot = side < 0 ? 'left' : 'right';
@@ -13,7 +13,7 @@ export function readBoard(world, team) {
     };
     return { own: health(team), enemy: health(1-team), push: 0, threat: 0, air: 0, back: 0 };
   });
-  for (const e of world.entities) {
+  for (const e of entities) {
     if (!e.alive || e.kind === 'tower') continue;
     const lane = lanes[Number(e.x >= 0)];
     const worth = (UNIT_TRAITS[e.type]?.value ?? .5) * Math.min(1, e.hp / e.maxHp) / 8;

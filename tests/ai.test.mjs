@@ -26,6 +26,8 @@ function scenario(difficulty, team, cards, elixir) {
     bot.perceive();
     w.time += 3; // let newly spotted enemies pass the reaction delay
     bot.update(3);
+    w.time += bot.p.input[1];
+    bot.update(bot.p.input[1]);
     assert.ok(!bot.warned);
     return w.drainEvents().find(e => e.type === 'cardPlayed');
   }};
@@ -103,8 +105,12 @@ test('Master budgets both spells to finish a tower and accounts for the first in
   const {w,bot,decide} = scenario('master',0,['rocket','comet','warden','colossus'],10);
   w.towers[1].left.hp = 480;
   assert.equal(decide()?.cardId,'rocket');
-  bot.lastPlay = -10;
   bot.think();
+  assert.equal(bot.intent,null,'cannot unload both spells at once');
+  w.time += bot.gap;
+  bot.think();
+  w.time += bot.p.input[1];
+  bot.update(bot.p.input[1]);
   assert.equal(w.drainEvents().find(e => e.type === 'cardPlayed')?.cardId,'comet');
   assert.equal(w.players[0].aether,0);
   for (let i=0;i<60;i++) w.step(SIM_DT);

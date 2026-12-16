@@ -8,6 +8,8 @@ const gearTeeth = Array.from({ length: 8 }, (_, i) =>
   `<rect x="10.1" y="1.3" width="3.8" height="5.2" rx="1.1" transform="rotate(${i * 45} 12 12)"/>`).join('');
 
 export const ICONS = Object.freeze({
+  players: S('<circle cx="8.7" cy="7.1" r="4.2"/><path d="M.8 20v-1c0-3.7 2.4-6.3 6.3-6.3h3.2c4 0 6.3 2.6 6.3 6.3v1a1 1 0 0 1-1 1H1.8a1 1 0 0 1-1-1ZM14.2 4a4 4 0 1 1-.2 6.3 6.2 6.2 0 0 0 .2-6.3ZM18 19a8 8 0 0 0-2.7-6.3h2.3c3.4 0 5.6 2.7 5.6 6.1v1.1a1 1 0 0 1-1 1H18Z"/>'),
+  edit: S('<path d="m3 16 12-12 5 5-12 12-6 1zm13-13 1-1a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3l-1 1z"/>'),
   star: S('<path d="M2 5l5 4 5-7 5 7 5-4-3 14H5z"/><path d="M5 20h14v2H5z"/><path d="M5 7l2 9h5V5L8 11z" fill="#fff" opacity=".3"/>'),
   aether: S('<path d="M12 1C10 6 4 10 4 15a8 8 0 0 0 16 0C20 10 14 6 12 1z"/><path d="M8 11c-3 4-1 7 1 7" fill="none" stroke="white" stroke-width="2" opacity=".6"/>'),
   trophy: S('<path d="M6.5 2.5h11V4H21v3.2a4.3 4.3 0 0 1-4.1 4.3 5.6 5.6 0 0 1-3.6 3.4V17h3.2v4.5H7.5V17h3.2v-2.1a5.6 5.6 0 0 1-3.6-3.4A4.3 4.3 0 0 1 3 7.2V4h3.5zM5 6v1.2a2.3 2.3 0 0 0 1.6 2.2A9 9 0 0 1 6.5 8V6zm12.5 0v2c0 .5 0 1-.1 1.4A2.3 2.3 0 0 0 19 7.2V6z"/>'

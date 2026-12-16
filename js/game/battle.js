@@ -9,6 +9,7 @@ import { Bot } from '../ai/bot.js';
 import { createRival } from '../ai/neural-rival.js';
 import { MatchLearning, describeMove } from '../ai/live-learning.js';
 import { IDLE_STATE } from '../render/models/kit.js';
+import { newMotion, reactToHit, attackTime, sampleMotion, exitPose } from '../render/motion.js';
 import { createEntityView, createRuinView } from '../render/models/index.js';
 import { UNITS, CARD_BY_ID } from '../data/cards.js';
 
@@ -408,7 +409,7 @@ export class Battle {
       this.intro -= dt;
       if (this.intro <= 0) {
         this.running = true;
-        this.ui.banner('BATTLE!', { kind: 'good', duration: 1.2 });
+        this.ui.banner('BATTLE!', { kind: 'good', duration: .68 });
         this.audio.play('start');
       }
     }
@@ -482,7 +483,7 @@ export class Battle {
     if (kind === 'unit') view.root.scale.setScalar(base);
     view.root.rotation.y = kind === 'unit' ? facing : team === PLAYER ? Math.PI : 0;
     this.stage.scene.add(view.root);
-    return { view, yaw: facing, kind, base };
+    return { view, yaw: facing, kind, base, motion: newMotion() };
   }
 
   syncViews(dt, time, alpha) {
@@ -491,6 +492,9 @@ export class Battle {
     const stamp = ++this.stamp;
     const s = this.anim;
     s.time = time;
+    const reduced = this.stage.reducedMotion;
+    const ahead = this.online ? Math.min(.1, world.elapsedSinceFrame || 0) : alpha * SIM_DT;
+    const motionDt = world.choosing ? 0 : dt * this.speed;
 
     const ents = world.entities;
     this.rings.begin(ents.length);
@@ -532,8 +536,8 @@ export class Battle {
       s.stateTime = e.stateTime;
       s.deployFrac = dep;
       s.moveSpeed = e.drawSpeed ?? e.speedNow ?? 0;
-      s.attackT = e.attackT >= 0 ? e.attackT + alpha * SIM_DT : -1;
-      s.windup = def.windup;
+      s.attackT = attackTime(rec.motion, e, motionDt, ahead);
+      s.windup = Math.max(.04, def.windup || 0);
       s.hitSpeed = def.hitSpeed || 1;
       s.hpFrac = e.maxHp > 0 ? e.hp / e.maxHp : 1;
       s.frozen = e.frozen > 0;
@@ -555,7 +559,11 @@ export class Battle {
         const t = world.getEntity(e.targetId);
         if (t) s.aimYaw = Math.atan2((t.drawX ?? t.x) - x, (t.drawZ ?? t.z) - z);
       }
-      rec.view.update(dt, s);
+      sampleMotion(rec.motion, s, motionDt, (e.drawFacing ?? e.facing) - rec.yaw, reduced);
+      rec.view.update(world.choosing ? 0 : dt, s);
+      if (!reduced && e.kind === 'unit' && !e.flying && (rec.motion.landed || rec.motion.step)) {
+        this.fx.footfall(e, x, z, rec.motion.landed);
+      }
     }
 
     this.rings.finish();
@@ -565,7 +573,7 @@ export class Battle {
       if (rec.stamp !== stamp) {
         this.views.delete(id);
         rec.t = 0;
-        rec.dur = rec.kind === 'tower' ? 0.75 : rec.kind === 'building' ? 0.4 : 0.2;
+        rec.dur = rec.kind === 'tower' ? .74 : rec.kind === 'building' ? .47 : .295;
         this.dying.push(rec);
       }
     }
@@ -574,14 +582,7 @@ export class Battle {
       rec.t += dt;
       const k = Math.min(1, rec.t / rec.dur);
       const root = rec.view.root;
-      if (rec.kind === 'unit') {
-        const sc = (1 - k * k) * rec.base;
-        root.scale.setScalar(Math.max(0.001, sc));
-      } else {
-        // structures sink into the ground with a shudder
-        root.position.set(rec.x + Math.sin(rec.t * 70) * 0.05 * (1 - k), rec.y - k * k * 2.2, rec.z);
-        root.scale.set(1 + k * 0.08, Math.max(0.001, 1 - k * 0.55), 1 + k * 0.08);
-      }
+      exitPose(rec, k, reduced);
       if (k >= 1) {
         scene.remove(root);
         rec.view.dispose();
@@ -598,13 +599,23 @@ export class Battle {
     for (let i = 0; i < events.length; i++) {
       const ev = events[i];
       switch (ev.type) {
+        case 'shoot':
+        case 'impact': {
+          const actor = this.views.get(ev.type === 'shoot' ? ev.id : ev.sourceId);
+          if (actor) actor.motion.release = true;
+          break;
+        }
         case 'damage': {
           const rec = this.views.get(ev.id);
-          if (rec) rec.view.flash();
+          if (rec) {
+            rec.view.flash();
+            reactToHit(rec.motion, ev.amount, world.getEntity(ev.id)?.maxHp || ev.amount);
+          }
           break;
         }
         case 'towerDown': {
-          ui.setStars(world.players[this.player].stars, world.players[1 - this.player].stars);
+          const origin = stage.worldToScreen(ev.x, 2.7, ev.z);
+          ui.setStars(world.players[this.player].stars, world.players[1 - this.player].stars, origin);
           stage.shake(ev.slot === 'citadel' ? 1.0 : 0.65, ev.slot === 'citadel' ? 0.9 : 0.6);
           const ruin = createRuinView(ev.slot === 'citadel' ? 'citadel' : 'spire', ev.team);
           ruin.position.set(ev.x, 0, ev.z);
@@ -612,13 +623,15 @@ export class Battle {
           stage.scene.add(ruin);
           this.ruins.push(ruin);
           if (ev.slot !== 'citadel') {
-            if (ev.team !== this.player) ui.banner('TOWER DESTROYED', { kind: 'good', sub: 'You can now deploy on that side of their arena' });
-            else ui.banner('TOWER LOST', { kind: 'bad', sub: 'Your King Tower has awakened' });
+            if (ev.team !== this.player) ui.banner('TOWER DESTROYED', { kind: 'good', sub: 'Deploy farther up this lane', duration: 1.25 });
+            else ui.banner('TOWER LOST', { kind: 'bad', sub: 'Your King Tower is active', duration: 1.25 });
           }
           break;
         }
         case 'citadelWake':
-          if (ev.team !== this.player) ui.banner('ENEMY KING TOWER AWAKENS', { kind: 'info', duration: 1.6 });
+          if (ev.team !== this.player && !events.some(other => other.type === 'towerDown' && other.team === ev.team)) {
+            ui.banner('KING TOWER ACTIVE', { kind: 'info', duration: 1.2 });
+          }
           break;
         case 'phase':
           if (ev.phase === 'surge') ui.banner('DOUBLE ELIXIR', { kind: 'surge', sub: 'Elixir flows twice as fast' });

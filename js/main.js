@@ -65,6 +65,7 @@ class Game {
       state: this.state,
       on: {
         play: () => this.startMatch(),
+        rename: () => this.chooseName(this.username),
         towerChange: (id) => {this.state.towerTroop=id;saveState(this.state);},
         ability: id => this.battle.activateAbility(id),
         upgrade: (round, id) => this.battle.upgrade(round, id),
@@ -167,14 +168,16 @@ class Game {
     } catch (err) {
       console.warn('Card portraits could not be loaded', err);
     }
-    await Promise.race([window.introFinished, new Promise(resolve => setTimeout(resolve, 8000))]);
+    await document.fonts?.ready;
     this.ui.hideBoot();
     this.audio.music('menu');
     this.ui.showMenu();
     let previous = '';
     try { previous = displayName(localStorage.getItem('crown-clash-name')); } catch {}
-    this.username = await this.ui.askName(previous);
-    try { localStorage.setItem('crown-clash-name', this.username); } catch {}
+    if (previous) {
+      this.username = previous;
+      this.ui.setName(previous);
+    } else await this.chooseName('');
     if (params.has('autostart') || params.has('autoplay')) {
       this.startMatch();
     } else {
@@ -186,6 +189,11 @@ class Game {
         saveState(this.state);
       }
     }
+  }
+
+  async chooseName(previous) {
+    this.username = await this.ui.askName(previous);
+    try { localStorage.setItem('crown-clash-name', this.username); } catch {}
   }
 
   frame(now) {
@@ -234,6 +242,8 @@ class Game {
     }
     if (this.state.settings.quality !== prev.quality) {
       this.stage.setQuality(this.state.settings.quality);
+      this.arena.setQuality(this.stage.quality);
+      this.input.ghosts.clear();
       this.onResize();
     }
     this.audio.setEnabled({ sfx: this.state.settings.sfx, music: this.state.settings.music });

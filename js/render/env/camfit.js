@@ -2,7 +2,7 @@
 // Camera model: orbit around `look` at elevation `elev` (radians above the horizon) and
 // azimuth 0, i.e. the camera sits on the +z side and looks toward −z.
 
-export const BATTLE_FIT_BOX = Object.freeze({ x0: -12.5, x1: 12.5, y0: 0, y1: 5.6, z0: -16.5, z1: 16.2 });
+export const BATTLE_FIT_BOX = Object.freeze({ x0: -10.65, x1: 10.65, y0: 0, y1: 5.15, z0: -15.4, z1: 16.5 });
 
 const DEG = Math.PI / 180;
 

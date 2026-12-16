@@ -2,6 +2,7 @@
 //   node tools/serve.mjs            → http://localhost:5173
 //   PORT=8080 HOST=0.0.0.0 node tools/serve.mjs   (HOST=0.0.0.0 lets a phone on your LAN connect)
 import http from 'node:http';
+import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +24,11 @@ const MIME = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.webp': 'image/webp',
+  '.woff2': 'font/woff2',
+  '.mp4': 'video/mp4',
+  '.mp3': 'audio/mpeg',
+  '.ogg': 'audio/ogg',
+  '.wav': 'audio/wav',
   '.ico': 'image/x-icon',
   '.txt': 'text/plain; charset=utf-8',
   '.md': 'text/markdown; charset=utf-8',
@@ -54,7 +60,7 @@ const server = http.createServer(async (req, res) => {
     const data = await readFile(file);
     res.writeHead(200, {
       'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
-      'Cache-Control': 'no-store',
+      'Cache-Control': pathname.startsWith('/assets/') ? 'public, max-age=3600' : 'no-store',
     });
     res.end(data);
   } catch {
@@ -62,6 +68,18 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(port, host, () => {
-  console.log(`Crown Clash dev server → http://localhost:${port}`);
+const launch = process.platform === 'win32' && process.argv.includes('--open');
+server.once('error', err => {
+  if (!launch || err.code !== 'EADDRINUSE') throw err;
+  server.listen(0, host);
 });
+server.once('listening', () => {
+  const url = 'http://127.0.0.1:' + server.address().port + '/';
+  console.log('Crown Clash → ' + url);
+  if (!launch) return;
+  const browser = spawn('rundll32.exe', ['url.dll,FileProtocolHandler', url],
+    { detached:true, stdio:'ignore', windowsHide:true });
+  browser.on('error', () => console.warn('Open the URL above to play.'));
+  browser.unref();
+});
+server.listen(port, host);

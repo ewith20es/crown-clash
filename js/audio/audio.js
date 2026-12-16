@@ -4,38 +4,11 @@ import { CARDS, CARD_BY_ID } from '../data/cards.js';
 
 const AC = typeof window !== 'undefined' ? (window.AudioContext || window.webkitAudioContext) : null;
 
-const compact = text => text.toLowerCase().replace(/[^a-z0-9]/g, '');
 const localDeploy = {
   skeletons: 'deploy_skeleton_01', archers: 'clash_archer_deploy_01', giant: 'giant_deploy_01',
   knight: 'knight_deploy_31111', 'mini-pekka': 'minipekka_deploy_01', musketeer: 'musketeer_deploy_01',
 };
 const signatures = new Map(CARDS.map((card, index) => [card.id, index]));
-
-function loadArchive(repo) {
-  return fetch('https://api.github.com/repos/' + repo + '/git/trees/HEAD?recursive=1')
-    .then(r => r.json()).then(data => data.tree.filter(f => /\.(ogg|wav|mp3)$/i.test(f.path)).map(f => ({
-      path: f.path, url: 'https://raw.githubusercontent.com/' + repo + '/HEAD/' + f.path.split('/').map(encodeURIComponent).join('/'),
-    }))).catch(() => []);
-}
-
-function indexCards(files) {
-  const index = new Map();
-  for (const file of files) {
-    const parts = file.path.split('/');
-    const match = parts[0].match(/^card_(common|rare|epic|legendary|champion|evolution|hero)_(.+)$/i);
-    const folder = /^cards$/i.test(parts[0]) ? parts[1] : match?.[2];
-    if (!folder) continue;
-    const aliases = { wallbreaker: 'wallbreakers', archer: 'archers', barbarian: 'barbarians',
-      minion: 'minions', goblin: 'goblins', skeleton: 'skeletons', movingcannon: 'cannoncart',
-      dartgob: 'dartgoblin', recruits: 'royalrecruits', snowball: 'giantsnowball' };
-    const base = compact(folder);
-    const variant = match?.[1].toLowerCase();
-    const key = (aliases[base] || base) + (variant === 'evolution' || variant === 'hero' ? variant : '');
-    if (!index.has(key)) index.set(key, []);
-    index.get(key).push(file);
-  }
-  return index;
-}
 
 const MAX_VOICES = 26;
 
@@ -50,7 +23,8 @@ const NOTE = (n) => 440 * Math.pow(2, (n - 69) / 12);   // MIDI note → Hz
 
 // Chord progressions (MIDI roots + chord tones) per music mode.
 const MUSIC = {
-  menu: { bpm: 136, chords: [[57, 60, 64], [53, 57, 60], [48, 52, 55], [55, 59, 62]], drive: 0.9, arp: 0.7 },
+  menu: { bpm: 106, chords: [[55,59,62],[50,57,62],[52,55,59],[48,52,55],
+    [55,59,62],[57,60,64],[48,55,60],[50,54,57]], drive: 0.31, arp: 0.46 },
   battle: { bpm: 144, chords: [[50, 53, 57], [46, 50, 53], [53, 57, 60], [48, 52, 55]], drive: 1, arp: 0.75 },
   surge: { bpm: 150, chords: [[50, 53, 57], [48, 52, 55], [46, 50, 53], [57, 60, 64]], drive: 0.9, arp: 0.7 },
   overtime: { bpm: 156, chords: [[52, 55, 59], [52, 55, 60], [50, 53, 57], [51, 54, 59]], drive: 1.0, arp: 0.8 },
@@ -65,7 +39,7 @@ export class AudioEngine {
     this.lastAt = new Map();
     this.musicMode = null;
     this.wantMusic = null;
-    this.trackRequest = 0;
+    this.pendingClips = new Set();
     this.wantedCards = new Set();
     this.musicTimer = 0;
     this.step = 0;
@@ -101,44 +75,24 @@ export class AudioEngine {
     for (const [name, file] of Object.entries(local)) {
       register(name, new URL('../../assets/sfx/' + file + '.ogg', import.meta.url).href);
     }
-    this.archive = loadArchive('Henrylq/Clash-Royale-SFX');
-    this.musicBuffers = new Map();
-    this.musicTracks = { menu: this.loadMusicTrack('menu'), battle: this.loadMusicTrack('battle') };
-    this.cardIndex = Promise.all([this.archive, loadArchive('Benantana/Clash-Royale-Sound-Effects')])
-      .then(([first, second]) => indexCards([...first, ...second]));
-    this.preloadCards([...this.wantedCards, 'wall-breakers']);
+    this.preloadCards(this.wantedCards);
   }
 
+  // Only the clips supplied with this build are loaded. Other cards have
+  // an immediate, individually pitched cue, even with no internet connection.
   preloadCards(ids) {
-    for (const id of new Set(ids)) {
+    for (const id of ids) {
       const card = CARD_BY_ID[id];
       if (!card) continue;
-      this.wantedCards.add(id);
-      if (!this.cardIndex) continue;
-      const run = card.family === 'wall-breakers';
-      const key = run ? 'wallBreakersRun' : id;
-      this.pendingClips ??= new Set();
-      if (this.pendingClips.has(key)) continue;
-      this.pendingClips.add(key);
       const local = localDeploy[card.family];
-      const localUrl = local && new URL('../../assets/sfx/' + local + '.ogg', import.meta.url).href;
-      const load = async () => {
-        if (localUrl) {
-          const buffer = await this.loadClip(localUrl);
-          if (buffer) { this.clips.set(key, buffer); return; }
-        }
-        const index = await this.cardIndex;
-        const files = [...new Set([...(index.get(compact(card.id)) || []), ...(index.get(compact(card.family)) || [])])];
-        const priorities = run ? [/scream|yell/, /run|charge/, /deploy|spawn/] :
-          [/deploy|spawn|summon/, /cast|launch/, /voice|attack/];
-        const candidates = new Set(priorities.flatMap(pattern =>
-          files.filter(f => pattern.test(f.path.split('/').pop().toLowerCase()))));
-        for (const file of candidates) {
-          const buffer = await this.loadClip(file.url);
-          if (buffer) { this.clips.set(key, buffer); return; }
-        }
-      };
-      load();
+      if (!local) continue;
+      this.wantedCards.add(id);
+      if (!this.clips || this.pendingClips.has(id)) continue;
+      this.pendingClips.add(id);
+      const url = new URL('../../assets/sfx/' + local + '.ogg', import.meta.url).href;
+      this.loadClip(url).then(buffer => {
+        if (buffer) this.clips.set(id, buffer);
+      });
     }
   }
 
@@ -154,9 +108,16 @@ export class AudioEngine {
     if (!card || card.family === 'wall-breakers') { this.play('deploy', { pan, gain }); return; }
     if (this.clips?.has(id)) { this.play(id, { pan, gain, important: true, rate: card.variant === 'evolution' ? 0.9 : card.variant === 'hero' ? 1.1 : 1 }); return; }
     const n = signatures.get(id);
-    const freq = NOTE(43 + n % 24);
-    this.tone({ type: card.type === 'spell' ? 'sine' : 'triangle', freq,
-      freqEnd: freq * (1.12 + Math.floor(n / 24) * 0.13), dur: 0.15, gain: 0.17 * gain, pan });
+    const magic = card.type === 'spell';
+    const high = card.variant === 'evolution' || card.variant === 'hero';
+    const freq = NOTE((magic ? 63 : 44) + n % 18);
+    this.tone({ type: magic ? 'sine' : 'triangle', freq, freqEnd:freq*1.18,
+      dur:.14, gain:.13*gain, pan });
+    if (high || magic) {
+      this.tone({ type:'sine', freq:freq*1.5, dur:.25, delay:.063, gain:.074*gain, pan, echo:true });
+    } else {
+      this.noise({ filter:'bandpass', freq:1050, freqEnd:280, dur:.119, gain:.06*gain, pan });
+    }
     this.preloadCards([id]);
   }
 
@@ -355,8 +316,7 @@ export class AudioEngine {
           [1568,1175,784].forEach((freq,j)=>this.tone({type:'sine',freq,delay:j*.09,dur:.43,gain:.09,pan,echo:true}));
           break;
         case 'wallBreakersRun':
-          if (this.clips?.has('wallBreakersRun')) this.play('wallBreakersRun', { pan, important: true });
-          else this.tone({ type: 'sawtooth', freq: 650, freqEnd: 1180, lowpass: 1800, dur: 0.23, gain: 0.08, pan });
+          this.tone({ type: 'sawtooth', freq: 650, freqEnd: 1180, lowpass: 1800, dur: 0.23, gain: 0.08, pan });
           break;
         case 'spellCast': this.play('spellCast', { pan }); break;
         case 'shoot': {
@@ -405,68 +365,20 @@ export class AudioEngine {
 
   // ───────────────────────── music ─────────────────────────
 
-  async loadMusicTrack(mode) {
-    const files = (await this.archive).filter(file =>
-      /^(Music|Modes\/Retro\/Battle)\//i.test(file.path) &&
-      !/fanfare|jingle|sting|intro|victory|defeat|result|outro/i.test(file.path));
-    const patterns = mode === 'menu'
-      ? [/^Music\/.*main.?menu/i, /^Music\/.*lobby/i, /^Music\/.*menu/i]
-      : [/^Music\/.*(?:battle.*loop|loop.*battle)/i, /^Modes\/Retro\/Battle\/.*(?:music|loop)/i,
-         /^Music\/.*battle/i, /^Music\/.*draft/i];
-    const candidates = new Set(patterns.flatMap(pattern => files.filter(file => pattern.test(file.path))));
-    for (const file of candidates) {
-      const buffer = await this.loadClip(file.url);
-      if (buffer) {
-        this.musicBuffers.set(mode, buffer);
-        return buffer;
-      }
-    }
-    return null;
-  }
-
-  startTrack(buffer) {
-    clearInterval(this.musicTimer);
-    this.musicTimer = 0;
-    const source = this.ctx.createBufferSource();
-    source.buffer = buffer;
-    source.loop = true;
-    source.connect(this.musicBus);
-    source.start();
-    this.trackSource = source;
-  }
-
-  /** 'menu' | 'battle' | 'surge' | 'overtime' | null (stop). Safe to call before unlock(). */
+  /** Live score. Keep the beat across double elixir and overtime. */
   music(mode) {
     this.wantMusic = MUSIC[mode] ? mode : null;
-    if (!this.ctx) return;
-    if (this.wantMusic === this.musicMode) return;
-    // Keep the battle recording in phase across double elixir and overtime.
-    const sameBattle = this.trackSource && this.musicMode !== 'menu' && mode && mode !== 'menu';
+    if (!this.ctx || this.wantMusic === this.musicMode) return;
+    const sameBattle = this.musicMode && this.musicMode !== 'menu' && this.wantMusic && mode !== 'menu';
     this.musicMode = this.wantMusic;
-    if (sameBattle && this.musicMode) return;
+    if (sameBattle) return;
     clearInterval(this.musicTimer);
     this.musicTimer = 0;
-    if (this.trackSource) {
-      this.trackSource.stop();
-      this.trackSource.disconnect();
-      this.trackSource = null;
-    }
     if (!this.musicMode) return;
-    const track = mode === 'menu' ? 'menu' : 'battle';
-    const ready = this.musicBuffers.get(track);
-    if (ready) {
-      this.startTrack(ready);
-      return;
-    }
-    // Keep the opening beat responsive while the archive downloads.
     this.step = 0;
     this.nextStepAt = this.ctx.currentTime;
     this.schedule();
     this.musicTimer = setInterval(() => this.schedule(), 90);
-    const request = ++this.trackRequest;
-    this.musicTracks[track].then(buffer => {
-      if (buffer && request === this.trackRequest && this.musicMode === mode) this.startTrack(buffer);
-    });
   }
 
   schedule() {

@@ -31,7 +31,10 @@ export function createCard(cardId, size = 'coll', thumbs) {
     el.innerHTML = '<div class="card__frame"><div class="card__art"></div></div>';
     return el;
   }
-  const len = card.name.length;
+  // The badge already identifies the form. Keep the title readable in a hand.
+  const title = size === 'hand' ? card.name.replace(/ (Evolution|Hero)$/, '')
+    : card.id === 'archer-queen-evolution' ? 'Archer Queen' : card.name;
+  const len = title.length;
   const fit = len > 13 ? ' card--xlong' : len > 10 ? ' card--long' : '';
   el.className = `card card--${size} card--${card.type} rarity--${card.rarity}${fit}`;
   el.dataset.card = card.id;
@@ -42,9 +45,10 @@ export function createCard(cardId, size = 'coll', thumbs) {
     + '<img class="card__img" alt="" draggable="false" decoding="async">' + portraitLayers(card.id) + '</div>'
     + '<div class="card__shine"></div>'
     + (card.variant && card.variant !== 'base' ? `<span class="card__variant card__variant--${card.variant}">${card.variant === 'evolution' ? 'EVO' : 'HERO'}</span>` : card.rarity === 'champion' ? '<span class="card__variant card__variant--champion">CHAMPION</span>' : '')
-    + `${count}<div class="card__name">${escapeHtml(card.id === 'archer-queen-evolution' ? 'Archer Queen' : card.name)}</div>`
+    + `${count}<div class="card__name">${escapeHtml(title)}</div>`
     + '</div>'
     + `<div class="card__cost" aria-hidden="true"><span>${card.cost}</span></div>`;
+  if (size === 'coll') el.querySelector('.card__img').loading = 'lazy';
   applyCardArt(el, thumbs);
   return el;
 }

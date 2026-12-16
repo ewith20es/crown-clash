@@ -21,9 +21,7 @@ const EXPOSURE = 1.05;
 const DEG = Math.PI / 180;
 const BATTLE_FOV = 32;
 const MENU_FOV = 40;
-const MENU_ELEV = 52 * DEG;
-const MENU_OFFSET = 0.07;       // fraction of the canvas height the island is lifted in menu mode
-const MENU_PERIOD = 60;         // seconds per orbit
+const MENU_ELEV = 31 * DEG;
 const TRANSITION = 1.2;
 const INSET_PAD = 8;
 const SHADOW_BOX = { x0: -13, x1: 13, y0: -0.7, y1: 7, z0: -19, z1: 19 };
@@ -143,7 +141,8 @@ export class Stage {
     this._cur = makePose();
     this._from = makePose();
     this._trT = TRANSITION;
-    this._menuAzim = 0.35;
+    this._menuAzim = -.34;
+    this._reducedMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
     this._fit = {};
     this._look = new THREE.Vector3();
     this._v = new THREE.Vector3();
@@ -360,11 +359,11 @@ export class Stage {
     b.off = f.offsetY / H;
 
     const m = this._menuPose;
-    m.lx = 0; m.ly = -2; m.lz = 0;
-    m.dist = menuDistance(W, H, MENU_FOV, 17);
+    m.lx = 0; m.ly = .8; m.lz = 0;
+    m.dist = menuDistance(W, H, MENU_FOV, W <= 680 ? 21 : H < 780 ? 29 : 27.7);
     m.elev = MENU_ELEV;
     m.fov = MENU_FOV;
-    m.off = MENU_OFFSET;
+    m.off = H < 480 ? .24 : W <= 680 ? .058 : H < 690 ? .20 : .131;
   }
 
   // ───────────────────────────── camera ─────────────────────────────
@@ -377,7 +376,7 @@ export class Stage {
     if (mode === 'menu' && this.mode !== 'menu') this._menuAzim = wrapAngle(this._cur.azim);
     copyPose(this._from, this._cur);
     this.mode = mode;
-    this._trT = immediate ? TRANSITION : 0;
+    this._trT = immediate || this._reducedMotion?.matches ? TRANSITION : 0;
     this._applyCamera();
   }
 
@@ -393,7 +392,7 @@ export class Stage {
       shadows.needsUpdate = true;
       this._nextShadowUpdate = time + 1 / 15;
     }
-    this._menuAzim = Math.sin(time * .08) * .12;
+    this._menuAzim = -.34 + (this._reducedMotion?.matches ? 0 : Math.sin(time * .147) * .13);
     if (this._trT < TRANSITION) this._trT = Math.min(TRANSITION, this._trT + dt);
     if (this._shakeAmp > 0) this._shakeAmp = Math.max(0, this._shakeAmp - this._shakeDecay * dt);
     this._shakeTime += dt;
@@ -438,7 +437,10 @@ export class Stage {
     cam.updateMatrixWorld();
   }
 
+  get reducedMotion() { return !!this._reducedMotion?.matches; }
+
   shake(strength = 0.3, duration = 0.35) {
+    if (this._reducedMotion?.matches) return;
     const s = Number(strength);
     if (!(s > 0) || !Number.isFinite(s)) return;
     const d = Number(duration);

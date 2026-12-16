@@ -65,7 +65,7 @@ export class CardInput {
       this.ui.setDragging(d.index);
     }
     const cardId = this.cardIdAt(d.index);
-    if (this.isOverArena(ev.clientY)) {
+    if (this.isOverArena(ev.clientX, ev.clientY)) {
       this.ui.moveDragProxy(null, 0, 0);
       this.preview(d.index, ev.clientX, ev.clientY);
     } else {
@@ -80,10 +80,10 @@ export class CardInput {
     this.endDrag();
     if (ev.type === 'pointercancel') return;
     if (d.moved) {
-      if (this.isOverArena(ev.clientY)) this.tryPlay(d.index, ev.clientX, ev.clientY);
+      if (this.isOverArena(ev.clientX, ev.clientY)) this.tryPlay(d.index, ev.clientX, ev.clientY);
     } else {
-      if (d.reselect) this.select(d.index);
-      this.ui.hint('Tap the island to deploy');
+      if (d.reselect) this.deselect();
+      else this.ui.hint('Tap the island to deploy');
     }
   }
 
@@ -114,7 +114,7 @@ export class CardInput {
 
   onAimMove(ev) {
     if (!this.aim || ev.pointerId !== this.aim.pointerId || this.selected === null) return;
-    if (this.isOverArena(ev.clientY)) this.preview(this.selected, ev.clientX, ev.clientY);
+    if (this.isOverArena(ev.clientX, ev.clientY)) this.preview(this.selected, ev.clientX, ev.clientY);
     else this.hidePreview();
   }
 
@@ -123,7 +123,7 @@ export class CardInput {
     const index = this.selected;
     this.endAim();
     if (ev.type === 'pointercancel' || index === null) return;
-    if (this.isOverArena(ev.clientY)) this.tryPlay(index, ev.clientX, ev.clientY);
+    if (this.isOverArena(ev.clientX, ev.clientY)) this.tryPlay(index, ev.clientX, ev.clientY);
   }
 
   endAim() {
@@ -144,7 +144,7 @@ export class CardInput {
       this.select(index);
       this.ui.hint('Click the island to deploy');
     } else if (ev.key === 'Escape') {
-      this.cancelGesture();
+      this.reset();
     }
   }
 
@@ -155,8 +155,9 @@ export class CardInput {
     return world ? world.players[this.battle.player].hand[index] : null;
   }
 
-  isOverArena(clientY) {
-    return clientY < this.ui.getHandRect().top - 4;
+  isOverArena(clientX, clientY) {
+    const hand = this.ui.getHandRect();
+    return this.ui.handAtSide() ? clientX < hand.left - 4 : clientY < hand.top - 4;
   }
 
   select(index) {

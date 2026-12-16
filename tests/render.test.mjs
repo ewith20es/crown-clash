@@ -7,6 +7,8 @@ import { World } from '../js/sim/world.js';
 import { encodeUpdate, decodeUpdate } from '../js/game/match-codec.js';
 import { OnlineWorld } from '../js/game/online-world.js';
 import { Overlay } from '../js/render/overlay.js';
+import { attackTime, newMotion, reactToHit, sampleMotion, recoveryTime, exitPose } from '../js/render/motion.js';
+import { BATTLE_FIT_BOX, fitBattle, projectBox } from '../js/render/env/camfit.js';
 
 // Match the page import map without installing a second copy of Three.js.
 const three = new URL('../assets/vendor/three/build/three.module.min.js', import.meta.url);
@@ -17,7 +19,7 @@ register('data:text/javascript,' + encodeURIComponent(`
 const { Scene } = await import('three');
 const { createEntityView, createGhostView, listModelTypes } = await import('../js/render/models/index.js');
 const { ICON_BUILDERS } = await import('../js/render/models/registry.js');
-const { IDLE_STATE, setModelQuality } = await import('../js/render/models/kit.js');
+const { IDLE_STATE, setModelQuality, swing, impact } = await import('../js/render/models/kit.js');
 const { Fx } = await import('../js/render/fx.js');
 const presets = ['low', 'medium', 'high'];
 const spells = CARDS.filter(c => c.type === 'spell');
@@ -56,7 +58,7 @@ test('all forms build, animate and preview on both teams in every preset', () =>
         if (u.flying) v.root.position.y = 2.4;
         for (const state of [
           { deployFrac: .4 }, { moveSpeed: 1.6, charged: true }, { attackT: .3, aimYaw: 1, beam: true },
-          { frozen: true }, { shieldFrac: 0, casting: .5 }, { cloaked: true }, {},
+          { attackT: .45, turn: .8, flinch: .4 }, { frozen: true }, { shieldFrac: 0, casting: .5 }, { cloaked: true }, {},
         ]) {
           v.update(SIM_DT, { ...IDLE_STATE, time: 1.3, ...state });
           checkPose(v.root, label);
@@ -173,4 +175,92 @@ test('a damaged building uses its rendered height for the health bar', () => {
   overlay._gather(w,1,SIM_DT,1,new Map([[e.id,{view:v}]]));
   assert.equal(sampled,v.height+.35);
   v.dispose();
+});
+
+test('a real combat swing hits once, follows through and comes back to rest', () => {
+  const w = new World({seed:19});
+  const attacker = w.addEntity('warden',0,0,2);
+  const target = w.addEntity('warden',1,0,1);
+  const {windup,hitSpeed} = attacker.def;
+  const motion = newMotion();
+  let back = false, contacts = 0, recovering = false, settled = false;
+  for (let i=0;i<Math.floor(hitSpeed/SIM_DT);i++) {
+    w.step();
+    const hit = w.drainEvents().some(e=>e.type==='impact' && e.sourceId===attacker.id);
+    motion.release = hit;
+    const state = [attacker.attackT,attacker.cooldown,target.hp];
+    const t = attackTime(motion,attacker,SIM_DT,SIM_DT*.5);
+    assert.deepEqual([attacker.attackT,attacker.cooldown,target.hp],state);
+    if (hit) {
+      assert.equal(attacker.attackT,-1);
+      assert.equal(t,windup);
+      assert.equal(swing(t,windup,hitSpeed),1);
+      ++contacts;
+    }
+    if (!contacts) {
+      assert.equal(impact(t,windup),0);
+      if (swing(t,windup,hitSpeed)<-.4) back = true;
+    } else if (t>windup) {
+      assert.ok(t-windup < recoveryTime(windup,hitSpeed));
+      recovering = true;
+    } else if (t<0) settled = true;
+  }
+  assert.equal(contacts,1);
+  assert.ok(back && recovering && settled);
+});
+
+test('cancelled windups stay cancelled, skipped network frames still produce one release', () => {
+  const m = newMotion(), e = {def:{windup:.29,hitSpeed:1.2}, attackT:.27, cooldown:0};
+  assert.ok(attackTime(m,e,SIM_DT,.09)<e.def.windup);
+  e.attackT = -1;
+  assert.equal(attackTime(m,e,SIM_DT,.08),-1);
+  m.release=true;
+  assert.equal(attackTime(m,e,SIM_DT,.1),.29);
+  assert.ok(attackTime(m,e,SIM_DT,.1)>.29);
+  e.frozen=1;
+  const at = attackTime(m,e,SIM_DT,0);
+  assert.equal(attackTime(m,e,.22,0),at);
+  e.frozen=0;
+  assert.equal(attackTime(m,e,.6,0),-1);
+});
+
+test('landing, step, flinch and exit effects are bounded and independent of the simulation', () => {
+  const m=newMotion(), s={...IDLE_STATE,deployFrac:.2};
+  sampleMotion(m,s,SIM_DT,0,false);
+  s.deployFrac=.67;
+  sampleMotion(m,s,SIM_DT,0,false);
+  assert.ok(m.landed);
+  s.deployFrac=1;
+  s.moveSpeed=2;
+  reactToHit(m,990,1000);
+  sampleMotion(m,s,SIM_DT,.8,false);
+  assert.ok(!m.landed && s.flinch>0 && s.flinch<=1.2 && s.turn>0);
+  let steps=0;
+  for(let i=0;i<30;i++) {
+    sampleMotion(m,s,SIM_DT,0,false);
+    if(m.step) steps++;
+  }
+  assert.equal(steps,3);
+  assert.equal(s.flinch,0);
+  for(const type of ['warden','spire','furnace']) {
+    const v=createEntityView(type,0);
+    const rec={view:v,x:3,y:0,z:2,kind:v.kind,motion:m,t:.14,base:1};
+    for(const k of [0,.13,.5,1]) {
+      exitPose(rec,k,false);
+      checkPose(v.root,type);
+      assert.ok(v.root.scale.y>0);
+    }
+    v.dispose();
+  }
+});
+
+test('both ends of the playable field fit between the actual HUD bands', () => {
+  for(const [width,height,top,bottom] of [[320,568,46,130],[390,844,52,138],
+    [844,390,0,0],[1366,768,54,150],[1440,900,54,171],[1920,1080,54,182]]) {
+    const f=fitBattle({width,height,top,bottom});
+    const corners=projectBox(BATTLE_FIT_BOX,f.elev,f.dist,{x:0,y:0,z:0},32*Math.PI/180,width/height);
+    assert.ok(!corners.behind && corners.minX>=-1 && corners.maxX<=1);
+    assert.ok((1-corners.maxY)*height/2-f.offsetY>=top);
+    assert.ok((1-corners.minY)*height/2-f.offsetY<=height-bottom);
+  }
 });
