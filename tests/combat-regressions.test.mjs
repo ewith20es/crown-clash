@@ -35,6 +35,7 @@ for (const team of [0, 1]) {
     const air = w.addEntity('minion', 1 - team, 1, z);
     const enemies = [-4, 0, 4].map(x => w.addEntity('warden', 1 - team, x, z));
     assert.ok(w.activateAbility(team, knight.id));
+    w._updatePending(knight.def.ability.cast);
     assert.deepEqual(enemies.map(e => e.maxHp - e.hp), [335, 335, 335]);
     for (const e of [knight, ally, air]) assert.equal(e.hp, e.maxHp);
     assert.equal(w.stats[team].damageDealt, 3 * 335);
@@ -46,6 +47,7 @@ test('Golden Knight stops after ten different targets', () => {
   const w = arena(), knight = w.addEntity('golden-knight', 0, -7, 5);
   const line = Array.from({ length: 11 }, (_, i) => target(w, i - 6, 5));
   assert.ok(w.activateAbility(0, knight.id));
+  w._updatePending(knight.def.ability.cast);
   for (const e of line.slice(0, 10)) assert.equal(e.maxHp - e.hp, 335);
   assert.equal(line.at(-1).hp, line.at(-1).maxHp);
 });
@@ -69,6 +71,8 @@ for (const difficulty of ['easy', 'hard']) {
     w.time += bot.p.input[1];
     bot.update(bot.p.input[1]);
     assert.equal(w.players[0].aether, 0);
+    assert.equal(near.hp, near.maxHp);
+    w._updatePending(knight.def.ability.cast);
     assert.equal(air.hp, air.maxHp);
     assert.equal(near.maxHp - near.hp, 335);
     assert.equal(far.maxHp - far.hp, 335);
@@ -90,6 +94,8 @@ test('Hard saves a single-target Golden Knight dash for a tower', () => {
   bot.update(1);
   w.time += bot.p.input[1];
   bot.update(bot.p.input[1]);
+  assert.equal(tower.hp, tower.maxHp);
+  w._updatePending(knight.def.ability.cast);
   assert.equal(tower.maxHp - tower.hp, 335);
   assert.equal(w.players[0].aether, 0);
 });
@@ -183,6 +189,7 @@ test('Hero lightning keeps its boosted damage after the caster dies in flight', 
   const w = arena(), hero = w.addEntity('electro-wizard-hero', 0, 0, 7);
   const first = target(w, 0, 3), next = target(w, 2, 3);
   assert.ok(w.activateAbility(0, hero.id));
+  w._updatePending(hero.def.ability.cast);
   untilEvent(w, 'shoot');
   w._kill(hero);
   untilEvent(w, 'chain');

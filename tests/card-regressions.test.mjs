@@ -54,6 +54,7 @@ test('Hero Wizard lands on solid ground even when frozen over the river', () => 
   const w = arena(), wizard = w.addEntity('wizard-hero', 0, 0, 6);
   const original = wizard.def;
   assert.ok(w.activateAbility(0, wizard.id));
+  w._updatePending(wizard.def.ability.cast);
   wizard.frozen = 5;
   wizard.z = .2;
   assert.ok(inRift(wizard.x, wizard.z));
@@ -102,6 +103,7 @@ for (const team of [0, 1]) {
     const ahead = w.addEntity('warden', 1 - team, 4, 4 * sign);
     const behind = w.addEntity('warden', 1 - team, 4, 10 * sign);
     assert.ok(w.activateAbility(team, prince.id));
+    w._updatePending(prince.def.ability.cast);
     assert.equal(w.entities.find(e => e.type === 'ability-guardian').z, 6 * sign);
     assert.equal(ahead.maxHp - ahead.hp, 320);
     assert.equal(behind.hp, behind.maxHp);

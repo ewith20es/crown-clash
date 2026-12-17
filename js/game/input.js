@@ -82,8 +82,8 @@ export class CardInput {
     if (d.moved) {
       if (this.isOverArena(ev.clientX, ev.clientY)) this.tryPlay(d.index, ev.clientX, ev.clientY);
     } else {
-      if (d.reselect) this.deselect();
-      else this.ui.hint('Tap the island to deploy');
+      if (d.reselect) this.select(d.index);
+      this.ui.hint('Tap the island to deploy');
     }
   }
 

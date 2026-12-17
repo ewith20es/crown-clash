@@ -187,10 +187,14 @@ export function expandCollection(baseUnits, baseCards, makeUnit, legacyArt) {
     c.reference=r?.source;c.referenceStats=stats(r,title);
     const ability=c.ability||stats(r,title).find(g=>g.name==='Ability')?.stats;
     if(c.rarity==='champion'&&ability){c.ability={...ability,cost:number(ability['Ability cost'],1),family:c.family};units[c.unit].ability=c.ability;}
+    if (c.ability) {
+      const hidden = stats(r,title,true).find(g => g.name === 'Ability')?.stats;
+      const timing = hidden?.['Ability cast time'] ?? ability['Ability cast time'];
+      c.ability.cast = number(timing, c.variant === 'hero' ? .95 : .933);
+    }
     const u=units[c.unit];
     if (c.family === 'boss-bandit') {
-      const hidden = stats(r, title, true).find(group => group.name === 'Ability').stats;
-      Object.assign(c.ability, { name: 'Getaway Grenade', cast: number(hidden['Ability cast time']),
+      Object.assign(c.ability, { name: 'Getaway Grenade',
         duration: number(ability['Invisibility duration']), retreat: number(ability['Teleport range (tiles)']) });
       Object.assign(u.pounce, { windup: .8, speed: 500 / 60, groundDash: true });
       c.desc = 'Charges for 0.8 seconds before dashing at a ground target 3.5 to 6 tiles away. Getaway Grenade hides her for 1 second, then moves her 6 tiles toward her own side. Two uses per deployment.';
@@ -199,14 +203,14 @@ export function expandCollection(baseUnits, baseCards, makeUnit, legacyArt) {
       const [body,grab]=stats(r,title,true);
       u.rageCards=number(u.sourceStats['Cards until Rage']);
       u.kingBoost=number(body.stats['Rage boost'])/100;
-      Object.assign(c.ability,{name:'Gauntlet Grab',cast:number(grab.stats['Ability cast time']),
+      Object.assign(c.ability,{name:'Gauntlet Grab',
         radius:number(ability['Radius (tiles)']),damage:number(ability['Area damage']),
         impact:number(grab.stats['Damage radius (tiles)']),offset:2,duration:2});
       c.desc='After four enemy card plays, he moves and attacks 30% faster for life. Gauntlet Grab pulls air and ground troops together ahead of him, then strikes for 563 damage.';
     }
     if(c.family==='archer-queen'){
       const hidden=stats(r,title,true)[1].stats;
-      Object.assign(c.ability,{name:c.groups?'Cloaking Capes':'Cloaking Cape',cast:number(hidden['Ability cast time']),
+      Object.assign(c.ability,{name:c.groups?'Cloaking Capes':'Cloaking Cape',
         attackBoost:number(ability['Attack speed boost'])/100,slow:number(ability['Self slow']||hidden['Self slow'])/100});
       c.desc=(c.groups?'Deploys with two Sneaky Archers. Cloaking Capes hides all three':'Cloaking Cape hides the Queen')+' for 3.5 seconds and boosts attack speed by 180% while slowing movement by 25%.';
     }

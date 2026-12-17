@@ -71,7 +71,8 @@ export class AudioEngine {
       if (buffer) this.clips.set(name, buffer);
     });
     const local = { start: 'big_horn_start_02_v2', cardSelect: 'grabcard_01', explosionBig: 'fire_ball_explo_02',
-      towerDown: 'building_destroyed_05', victory: 'win_tour_01', defeat: 'lose_tour_01', shot: 'musket_fire_02' };
+      towerDown: 'building_destroyed_05', victory: 'win_tour_01', defeat: 'lose_tour_01', shot: 'musket_fire_02',
+      shoot: 'archer_attack_07', hit: 'knight_attack_hack_01' };
     for (const [name, file] of Object.entries(local)) {
       register(name, new URL('../../assets/sfx/' + file + '.ogg', import.meta.url).href);
     }
@@ -108,16 +109,9 @@ export class AudioEngine {
     if (!card || card.family === 'wall-breakers') { this.play('deploy', { pan, gain }); return; }
     if (this.clips?.has(id)) { this.play(id, { pan, gain, important: true, rate: card.variant === 'evolution' ? 0.9 : card.variant === 'hero' ? 1.1 : 1 }); return; }
     const n = signatures.get(id);
-    const magic = card.type === 'spell';
-    const high = card.variant === 'evolution' || card.variant === 'hero';
-    const freq = NOTE((magic ? 63 : 44) + n % 18);
-    this.tone({ type: magic ? 'sine' : 'triangle', freq, freqEnd:freq*1.18,
-      dur:.14, gain:.13*gain, pan });
-    if (high || magic) {
-      this.tone({ type:'sine', freq:freq*1.5, dur:.25, delay:.063, gain:.074*gain, pan, echo:true });
-    } else {
-      this.noise({ filter:'bandpass', freq:1050, freqEnd:280, dur:.119, gain:.06*gain, pan });
-    }
+    const freq = NOTE(43 + n % 24);
+    this.tone({ type: card.type === 'spell' ? 'sine' : 'triangle', freq,
+      freqEnd: freq * (1.12 + Math.floor(n / 24) * 0.13), dur: 0.15, gain: 0.17 * gain, pan });
     this.preloadCards([id]);
   }
 

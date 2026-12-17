@@ -18,17 +18,10 @@
     #game-canvas, #overlay-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
     #overlay-canvas { pointer-events: none; }
     #ui-root { position: absolute; inset: 0; pointer-events: none; }
-    #boot { position:absolute; inset:0; z-index:100; display:grid; place-content:center; justify-items:center;
-      background:linear-gradient(#08316e4d,#04143599), #0e3e67 url('assets/highlands/valley.webp') center / cover;
-      color:white; font:800 16px system-ui,sans-serif; transition: opacity .36s ease; }
-    #boot.hide { opacity:0; pointer-events:none; }
-    #boot img { width:min(82vw,68vh,490px); filter:drop-shadow(0 8px 14px #0311398f); }
-    #boot-msg { margin-top:20px; text-align:center; max-width:85vw; text-shadow:0 2px 4px #041435; }
-    #boot-msg::after { content:""; display:block; width:min(72vw,250px); height:10px; margin:12px auto;
-      border-radius:1em; border:3px solid #172443; background:linear-gradient(110deg,#efa514 18%,#fff5ab,#ffbd27 80%) 0 / 180% 100%;
-      animation:load 1s ease-in-out alternate infinite; box-shadow:0 0 0 1px #ffc656; }
-    @keyframes load { to { background-position:100%; } }
-    @media (prefers-reduced-motion:reduce) { #boot-msg::after { animation:none; } }
+    #boot { position: absolute; inset: 0; z-index: 100; background: black; transition: opacity .5s ease; }
+    #boot.hide { opacity: 0; pointer-events: none; }
+    #boot video { width: 100%; height: 100%; object-fit: contain; display: block; }
+    #boot-msg { position: absolute; bottom: 10%; width: 100%; text-align: center; background: #171717; }
   </style>
   <link rel="preload" as="font" type="font/woff2" href="assets/vendor/fonts/lilita-one-latin-400-normal.woff2" crossorigin>
   <link rel="preload" as="font" type="font/woff2" href="assets/vendor/fonts/nunito-sans-latin-wght-normal.woff2" crossorigin>
@@ -52,12 +45,27 @@
     <canvas id="overlay-canvas"></canvas>
     <div id="ui-root"></div>
     <div id="boot">
-      <img src="assets/highlands/logo.webp" alt="Crown Clash" fetchpriority="high">
-      <div id="boot-msg" role="status">Preparing the arena…</div>
+      <video id="boot-video" src="assets/loading.mp4" playsinline preload="auto" aria-label="Loading Crown Clash"></video>
+      <div id="boot-msg" role="status" hidden></div>
     </div>
   </div>
   <noscript>Crown Clash needs JavaScript and WebGL to run.</noscript>
   <script>
+    const intro = document.getElementById('boot-video');
+    window.introFinished = new Promise(resolve => {
+      intro.addEventListener('ended', resolve, { once: true });
+      intro.addEventListener('error', resolve, { once: true });
+      document.getElementById('boot').addEventListener('click', () => {
+        if (!intro.muted || intro.ended) return;
+        intro.muted = false;
+        intro.play().catch(resolve);
+      });
+      intro.play().catch(error => {
+        if (error.name !== 'NotAllowedError') { resolve(); return; }
+        intro.muted = true;
+        intro.play().catch(resolve);
+      });
+    });
     // Surface boot failures on the splash instead of a silent blank page.
     window.__bootError = function (msg) {
       var el = document.getElementById('boot-msg');

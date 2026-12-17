@@ -211,7 +211,7 @@ test('canPlay: pocket opens after an enemy spire falls', () => {
   w._damage(w.towers[1].left, 1e9, 0);
   const ev = run(w, SIM_DT);
   assert.ok(ev.some((e) => e.type === 'towerDown' && e.team === 1 && e.slot === 'left'));
-  assert.equal(w.deployRects(0).length, 2);
+  assert.equal(w.deployRects(0).length, 3);
   const r = w.canPlay(0, 0, -4, -4);
   assert.equal(r.clamped, false);
   assert.equal(r.z, -4);
@@ -1373,3 +1373,22 @@ test('fuzz: 40 random matches keep every invariant and finish', () => {
     assert.ok(w.winner === 0 || w.winner === 1 || w.winner === 'draw');
   }
 });
+
+for (const team of [0, 1]) for (const side of [-1, 1]) {
+  test('pocket and bridge open together for team ' + team + ' lane ' + side, () => {
+    const w = new World({ seed: 1 });
+    giveCard(w, team, 'warden');
+    const open = (x,z) => !w.canPlay(team, 0, x, team ? z : -z).clamped;
+    assert.ok(!open(side * 5, 0));
+    w._damage(w.towers[1-team][side < 0 ? 'left' : 'right'], 1e9, team);
+    run(w, SIM_DT);
+    for (let z = -1; z <= 6; z++) assert.ok(open(side * 5, z));
+    assert.ok(!open(side * 5, 7));
+    assert.ok(!open(side * 2, 0));
+    assert.ok(!open(-side * 5, 0));
+    assert.ok(!open(-side * 5, 4));
+    w._damage(w.towers[1-team][side < 0 ? 'right' : 'left'], 1e9, team);
+    run(w, SIM_DT);
+    assert.ok(open(-side * 5, 0) && open(side * 5, 0));
+  });
+}

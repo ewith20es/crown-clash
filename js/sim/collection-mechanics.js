@@ -56,12 +56,14 @@ export function activateAbility(w,team,id){
   const a=e.def.ability, family=a.family;
   w.players[team].aether-=a.cost;w.stats[team].aetherSpent+=a.cost;
   for(const member of w.entities.filter(v=>v.team===e.team&&deploymentKey(v)===deploymentKey(e))){member.abilityUsed=(member.abilityUsed||0)+1;member.abilityAt=w.time+n(a['Ability cooldown']);}
-  if (a.cast) {
-    // Getaway's cooldown starts when the Bandit reappears.
-    if (family === 'boss-bandit') e.abilityAt += a.cast + a.duration;
-    w.pending.push({kind:'championCast',team,targetId:id,cardId:e.cardId,duration:a.cast,timeLeft:a.cast});
-    return true;
-  }
+  // Getaway's cooldown starts when the Bandit reappears.
+  if (family === 'boss-bandit') e.abilityAt += a.cast + a.duration;
+  w.pending.push({kind:'championCast',team,targetId:id,cardId:e.cardId,duration:a.cast,timeLeft:a.cast});
+  return true;
+}
+
+function applyAbility(w,e){
+  const a=e.def.ability, family=a.family, team=e.team;
   const duration=n(a.Duration??a['Ability duration']??a['Invisibility duration'],3.5);
   const target=enemies(w,e,15).sort((v,t)=>distance(e,v)-distance(e,t))[0];
   const buff=(patch,time=duration)=>{e._buffBase=e.def;e._buffUntil=w.time+time;e.def={...e.def,...patch};};
@@ -100,7 +102,6 @@ export function activateAbility(w,team,id){
     case 'berserker':buff({dmg:167,hitSpeed:.2,speed:2,towerDmgMult:.25});e.immortalUntil=w.time+3.5;break;
   }
   w._emit({type:'landing',id:e.id,team,x:e.x,z:e.z,radius:3});
-  return true;
 }
 
 export function resolveChampionCast(w, p) {
@@ -132,7 +133,7 @@ export function resolveChampionCast(w, p) {
       member.cloakAbility = a;
     }
     w._emit({type:'cloak',team,x:caster.x,z:caster.z,id:caster.id});
-  }
+  } else applyAbility(w, caster);
 }
 
 export function finishGetaway(w, e) {

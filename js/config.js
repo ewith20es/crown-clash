@@ -16,7 +16,7 @@ export const ARENA = Object.freeze({
   RIFT_HALF: 1,         // the aether rift (impassable for ground units) spans |z| < 1
   BRIDGE_X: 5,          // the two bridges are centred on x = −5 and x = +5
   BRIDGE_HALF_W: 1.25,  // walkable half-width of a bridge
-  POCKET_DEPTH: 6.5,    // how far past the rift you may deploy once the enemy spire on that side fell
+  POCKET_DEPTH: 5.5,    // how far past the rift you may deploy once the enemy spire on that side fell
   FLY_HEIGHT: 2.4,      // altitude of flying units
   EDGE_MARGIN: 0.4,     // deploy points keep this distance from the arena edge
 });
@@ -112,8 +112,14 @@ export function deployRects(team, enemySpires = { left: true, right: true }) {
   const s = teamSign(team);
   const { HALF_W, HALF_L, RIFT_HALF, POCKET_DEPTH } = ARENA;
   const rects = [zRect(-HALF_W, HALF_W, s * RIFT_HALF, s * HALF_L)];
-  if (!enemySpires.left) rects.push(zRect(-HALF_W, 0, -s * RIFT_HALF, -s * (RIFT_HALF + POCKET_DEPTH)));
-  if (!enemySpires.right) rects.push(zRect(0, HALF_W, -s * RIFT_HALF, -s * (RIFT_HALF + POCKET_DEPTH)));
+  for (const side of [-1, 1]) {
+    if (enemySpires[side < 0 ? 'left' : 'right']) continue;
+    rects.push(zRect(side < 0 ? -HALF_W : 0, side < 0 ? 0 : HALF_W,
+      -s * RIFT_HALF, -s * (RIFT_HALF + POCKET_DEPTH)));
+    // Overlap both banks so the half-tile placement inset leaves no gap.
+    const x = side * ARENA.BRIDGE_X, width = ARENA.BRIDGE_HALF_W;
+    rects.push(zRect(x - width, x + width, -RIFT_HALF - .5, RIFT_HALF + .5));
+  }
   return rects;
 }
 

@@ -128,9 +128,37 @@ test('Royal Delivery stays on its own side and selected tower health/damage reac
 
 test('Knight Hero taunts and shields; Goblin Hero has one activation per deployment',()=>{
   const w=world(),e=w.addEntity('knight-hero',0,4,5,{cardId:'knight-hero'}),t=w.addEntity('warden',1,4,2);
-  w.players[0].aether=10;assert.ok(w.activateAbility(0,e.id));assert.equal(e.shield,512);assert.equal(t.tauntId,e.id);
+  w.players[0].aether=10;assert.ok(w.activateAbility(0,e.id));assert.equal(e.shield,0);
+  run(w,1.2);assert.equal(e.shield,512);assert.equal(t.tauntId,e.id);
   play(w,'goblins-hero');run(w,1.1);
   const a=w.abilities(0).filter(a=>a.name==='Goblins Hero');assert.equal(a.length,1);
   w.players[0].aether=10;assert.ok(w.activateAbility(0,a[0].id));
   assert.equal(w.abilities(0).find(a=>a.name==='Goblins Hero').remaining,0);
+});
+
+test('all active abilities have a windup and cancel on caster death', () => {
+  for (const card of CARDS.filter(c => c.ability)) {
+    const w = world(), e = w.addEntity(card.unit || card.spell.unit, 0, 4, 6, {cardId:card.id});
+    w.players[0].aether = 10;
+    assert.ok(w.activateAbility(0,e.id),card.id);
+    const cast = w.pending.find(p => p.targetId === e.id);
+    assert.ok(cast?.duration > 0,card.id);
+    assert.equal(cast.duration,card.ability.cast);
+    assert.equal(w.activateAbility(0,e.id),false);
+    w._kill(e);
+    w._updatePending(cast.duration);
+    assert.ok(!w.pending.includes(cast));
+  }
+});
+
+test('Knight Hero shield appears on the final windup tick only if alive', () => {
+  for (const dies of [false,true]) {
+    const w = world(), e = w.addEntity('knight-hero',0,4,6);
+    assert.ok(w.activateAbility(0,e.id));
+    run(w,35/30);
+    assert.equal(e.shield,0);
+    if (dies) w._kill(e);
+    w.step();
+    assert.equal(e.shield,dies ? 0 : 512);
+  }
 });

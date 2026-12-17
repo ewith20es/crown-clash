@@ -1,4 +1,4 @@
-// Fast spring water flowing from a wellspring to the two open edges of the court.
+// One continuous current, moving left in either battle perspective.
 import * as THREE from 'three';
 import { AETHER, ISLAND, RIFT_WATER_HALF, RIFT_WATER_Y } from './palette.js';
 import { NOISE_GLSL, WORLD_VERT, OUTPUT_GLSL } from './glsl.js';
@@ -13,11 +13,10 @@ varying vec3 vWorld;
 varying vec2 vUv;
 ${NOISE_GLSL}
 void main() {
-  float s = abs(vWorld.x);
+  float s = cameraPosition.z < 0.0 ? vWorld.x : -vWorld.x;
   float t = clamp(vWorld.z / uHalfW, -1.0, 1.0);
   float flow = uTime * 1.09;
-  // Offset the two currents so ripples don't mirror at the centre.
-  float crossFlow = .68 * sin(vWorld.x*.63 + t*1.17 + uTime*.37);
+  float crossFlow = .68 * sin(-s*.63 + t*1.17 + uTime*.37);
   float n1 = envFbm(vec2(s * 0.51 - flow * 0.6, t * 1.21 + 3.1 + crossFlow));
   float n2 = envFbm(vec2(s * .96 - flow * 1.3, t * 2.18 + crossFlow) + n1 * 1.8);
   float ridge = clamp(1.0 - abs(n2 * 2.0 - 1.0), 0.0, 1.0);
@@ -44,6 +43,7 @@ varying vec3 vWorld;
 varying vec2 vUv;
 ${NOISE_GLSL}
 void main() {
+  if (vWorld.x * cameraPosition.z > 0.0) discard;
   float u = vUv.x;
   float v = vUv.y;
   float n = envFbm(vec2(u * 6.0, v * 2.2 - uTime * 1.6));

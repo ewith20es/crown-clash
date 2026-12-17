@@ -26,11 +26,6 @@ const TROPHIES = {
   neural: { win: 60, lose: -12 },
 };
 
-function bootMessage(text) {
-  const el = document.getElementById('boot-msg');
-  if (el) el.textContent = text;
-}
-
 class Game {
   async boot() {
     const [
@@ -153,8 +148,10 @@ class Game {
     this.frame = this.frame.bind(this);
     requestAnimationFrame(this.frame);
 
-    bootMessage('Preparing your deck…');
-    await this.ui.menuReady();
+    await Promise.all([
+      this.ui.menuReady(),
+      Promise.race([window.introFinished, new Promise(resolve => setTimeout(resolve, 8000))]),
+    ]);
     this.ui.hideBoot();
     this.audio.music('menu');
     this.ui.showMenu();

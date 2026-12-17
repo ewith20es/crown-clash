@@ -264,3 +264,25 @@ test('both ends of the playable field fit between the actual HUD bands', () => {
     assert.ok((1-corners.minY)*height/2-f.offsetY<=height-bottom);
   }
 });
+
+test('tapping a selected hand card keeps it armed until deployment or Escape', async () => {
+  const { CardInput } = await import('../js/game/input.js');
+  const input = Object.create(CardInput.prototype);
+  let selected;
+  Object.assign(input, {
+    selected: 2, drag: { pointerId: 1, index: 2, reselect: true, moved: false },
+    endDrag() { this.drag = null; },
+    ui: { setSelected(index) { selected = index; }, hint() {} },
+    audio: { play() {} },
+    battle: { canPlayerAct: () => true, playCard: index => index === 2 },
+    stage: { screenToGround: () => ({x:5,z:3}) },
+  });
+  input.onDragUp({ pointerId: 1, type: 'pointerup' });
+  assert.equal(input.selected, 2);
+  assert.equal(selected, 2);
+  input.tryPlay(input.selected, 0, 0);
+  assert.equal(input.selected, null);
+  input.select(2);
+  input.onKey({ key: 'Escape' });
+  assert.equal(selected, null);
+});

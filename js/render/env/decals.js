@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { ARENA, TEAMS } from '../../config.js';
 import { WORLD_VERT, OUTPUT_GLSL } from './glsl.js';
 
-const MAX_RECTS = 3;
+const MAX_RECTS = 5;
 const FADE_TIME = 0.15;
 
 const VEIL_FRAG = /* glsl */ `
