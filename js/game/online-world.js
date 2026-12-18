@@ -150,13 +150,13 @@ export class OnlineWorld extends World {
     const gap = frame.time - this.time;
     const resetMotion = this.motionTime === undefined || gap > .5 || frame.time - this.motionTime > .65;
     if (resetMotion) {
-      this.motionDelay = .12;
+      this.motionDelay = .065;
       this.motionTime = frame.time - this.motionDelay;
       this.motionRate = 1;
     } else if (gap > 0) {
       // Keep about one or two movement updates in reserve. Absorb late packets
       // by adjusting playback speed gradually, never rewinding a walking troop.
-      this.motionDelay = Math.min(.32, Math.max(.085, gap * 1.35, this.elapsedSinceFrame * 1.1, this.motionDelay * .97));
+      this.motionDelay = Math.min(.18, Math.max(.045, gap * 1.15, this.elapsedSinceFrame, this.motionDelay * .94));
       const error = frame.time - this.motionDelay - this.motionTime;
       this.motionRate = Math.max(.9, Math.min(1.1, 1 + error));
     }

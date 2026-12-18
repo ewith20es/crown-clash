@@ -91,6 +91,9 @@ export class MatchService {
     }
     for (const m of this.matches) {
       if (m.finished !== null) {
+        // Leaving can finish a match between ticks. A backed-up stream also
+        // needs a chance to deliver the result before the match is retired.
+        for (const peer of m.players) peer.flushStream?.();
         if (now - m.finished > 120_000) {
           for (const p of m.players) this.players.delete(p.token);
           this.matches.delete(m);
@@ -110,6 +113,8 @@ export class MatchService {
         }
         this.collect(m);
       }
+      // Publish once immediately after simulation, even on catch-up ticks.
+      for (const peer of m.players) peer.flushStream?.();
     }
   }
 
@@ -157,6 +162,8 @@ export class MatchService {
       fail(410, 'Your session expired. Open Multiplayer to play again.');
     }
     p.seen = now;
+    // Prove liveness without advancing the stream's delta baseline.
+    if (op === 'heartbeat' && p.match) return { status: 'ack' };
     if (op === 'leave') {
       if (p.match) this.end(p.match, 1 - p.team, 'surrender');
       else { this.removeWaiting(p); this.players.delete(token); }
@@ -227,8 +234,7 @@ function acceptsGzip(req) {
   return offer && !/;\s*q\s*=\s*0(?:\.0*)?\s*$/i.test(offer);
 }
 
-// A short-lived streaming POST works through the existing HTTPS endpoint. Each
-// renewal proves the browser is still there for the disconnect/forfeit timer.
+// New clients renew in place. Legacy clients still reconnect.
 function watch(req, res, service, data) {
   const first = service.request({ ...data, op: 'sync', command: null, ready: true, v: 1 });
   if (!first.wire) fail(409, 'Waiting for an opponent.');
@@ -238,6 +244,11 @@ function watch(req, res, service, data) {
   res.setHeader('Content-Type', 'application/x-ndjson');
   res.setHeader('Cache-Control', 'no-store, no-transform');
   res.setHeader('X-Accel-Buffering', 'no');
+  if (data.persistent) {
+    res.setHeader('X-Match-Heartbeat', '1');
+    res.setHeader('Access-Control-Expose-Headers', 'X-Match-Heartbeat');
+  }
+  res.socket?.setNoDelay(true);
   let output = res;
   if (acceptsGzip(req)) {
     res.setHeader('Content-Encoding', 'gzip');
@@ -257,21 +268,23 @@ function watch(req, res, service, data) {
   };
   const flush = () => {
     if (output.writableNeedDrain || res.writableNeedDrain) return;
-    const heartbeat = match.world.choosing ? 250 : 500;
-    if (tick === match.world.tick && cursor === match.cursor && seq === p.seq && Date.now() - lastWrite < heartbeat) return;
+    if (match.world.phase !== 'ended' && tick === match.world.tick && cursor === match.cursor &&
+        seq === p.seq && Date.now() - lastWrite < 250) return;
     send(service.update(p, { cursor, base, v: 1 }).wire);
     if (match.world.phase === 'ended') close();
   };
-  const timer = setInterval(flush, 1000 / 15);
-  const renewal = setTimeout(() => close(), 20_000);
+  const renewal = setTimeout(() => close(), data.persistent ? 300_000 : 20_000);
   const cleanup = () => {
-    clearInterval(timer);
+    res.off('drain', flush);
+    if (output !== res) output.off('drain', flush);
     clearTimeout(renewal);
     if (p.closeStream === close) { p.closeStream = null; p.flushStream = null; }
   };
   const close = () => { cleanup(); output.end(); };
   p.closeStream = close;
   p.flushStream = flush;
+  res.on('drain', flush);
+  if (output !== res) output.on('drain', flush);
   res.on('close', () => { cleanup(); if (output !== res) output.destroy(); });
   send(first.wire);
   if (match.world.phase === 'ended') close();

@@ -720,6 +720,44 @@ test('steady walks continue through a delayed stream update and stop on a prolon
   assert.equal(e.drawX, 4);
 });
 
+test('each simulation update publishes immediately and heartbeats preserve delta history', () => {
+  const { service, ask, advance } = arena();
+  ask(1, 'find'); ask(2, 'find');
+  const first = ask(1, 'sync', { ready:true, v:1 });
+  ask(2, 'sync', { ready:true });
+  const peer = [...service.matches][0].players[0];
+  let last = decodeUpdate(first.wire);
+  const ticks = [];
+  peer.flushStream = () => {
+    const base = last.baseline.serial;
+    const next = ask(1, 'sync', { v:1, base });
+    assert.equal(next.wire[0],base);
+    last = decodeUpdate(next.wire,last.baseline);
+    ticks.push(last.packet.frame.tick);
+  };
+  advance(934);
+  assert.deepEqual(ask(1,'heartbeat'), { status:'ack' });
+  advance(33);
+  advance(100);
+  assert.deepEqual(ticks,[1,2,5]);
+  let result;
+  peer.flushStream = () => { result = service.update(peer, {}).frame; };
+  ask(2, 'leave');
+  advance(34);
+  assert.equal(result.phase, 'ended');
+  assert.equal(result.winner, 0);
+});
+
+test('steady 30 Hz updates keep visual delay below two simulation ticks', () => {
+  const server = new World(), view = new OnlineWorld();
+  for (let tick = 0; tick <= 120; tick++) {
+    server.time = tick * SIM_DT;
+    view.apply(snapshot(server,0));
+    if (tick > 90) assert.ok(server.time - view.motionTime < 2 * SIM_DT);
+    view.updateMovement(SIM_DT);
+  }
+});
+
 test('two clients stream a match and recover a broken stream and lost move reply', async t => {
   const service = new MatchService();
   const streams = new Map();
@@ -771,6 +809,8 @@ test('two clients stream a match and recover a broken stream and lost move reply
   assert.equal(dropAck, false);
   clients[1].session.stream.abort(); // proxy disconnects mid-match
   await until(() => clients[1].session.pollOnly && !clients[1].session.stream);
+  await until(() => !clients[1].session.pollOnly && clients[1].session.stream && frames[1].frame.time > 2.3);
+  assert.equal(views[1].stats[team].cardsPlayed, 1);
   clients[1].surrender();
   await until(() => views.every(v => v.phase === 'ended'));
   assert.deepEqual(views.map(v => [v.winner, v.endReason, v.stats[team].cardsPlayed]),

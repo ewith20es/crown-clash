@@ -2,7 +2,7 @@ import { decodeUpdate } from './match-codec.js';
 import { multiplayerServer } from '../../multiplayer-config.js';
 
 const unavailable = 'Could not reach the multiplayer server. Check your connection and try again.';
-const MATCH_UPDATE_MS = 100;
+const MATCH_UPDATE_MS = 65;
 const local = ['127.0.0.1', 'localhost', '[::1]'].includes(globalThis.location?.hostname);
 
 function endpoint() {
@@ -149,17 +149,23 @@ export class Multiplayer {
 
   async watch(s) {
     const abort = s.stream = new AbortController();
-    let watchdog;
+    const started = performance.now();
+    let watchdog, heartbeat;
     const arm = () => {
       clearTimeout(watchdog);
-      // A live match normally sends every 67 ms. Switch to polling before
+      // A live match normally sends every 33 ms. Switch to polling before
       // a buffering proxy can hide an entire throw. Lobby heartbeats are slower.
       watchdog = setTimeout(() => abort.abort(), s.live ? 500 : 1800);
     };
     try {
       arm();
-      const response = await post({ op: 'watch', v: 1, token: s.token, base: s.baseline.serial, cursor: s.cursor }, abort.signal);
+      const response = await post({ op: 'watch', v: 1, persistent: true, token: s.token, base: s.baseline.serial, cursor: s.cursor }, abort.signal);
       if (!response.ok || !response.headers.get('content-type')?.includes('application/x-ndjson')) throw new Error(unavailable);
+      if (response.headers.get('x-match-heartbeat') === '1') {
+        heartbeat = setInterval(() => {
+          request({ op: 'heartbeat', token: s.token }).catch(() => abort.abort());
+        }, 12_000);
+      }
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let pending = '', received = false;
@@ -177,12 +183,18 @@ export class Multiplayer {
           this.receive(s, this.unpack(s, JSON.parse(line)));
           received = true;
         }
-        if (lines.length) arm();
+        if (lines.length) {
+          if (performance.now() - started > 4000) s.failures = 0;
+          arm();
+        }
       }
     } catch {
       // Some HTTPS proxies buffer streams. Poll deltas on those connections.
       s.pollOnly = true;
+      s.failures = (s.failures || 0) + 1;
+      s.retryStreamAt = performance.now() + Math.min(30000, 2000 * 2 ** (s.failures - 1));
     } finally {
+      clearInterval(heartbeat);
       clearTimeout(watchdog);
       abort.abort();
       s.stream = null;
@@ -247,6 +259,7 @@ export class Multiplayer {
         const first = !s.active;
         this.receive(s, packet);
         if (s !== this.session) return;
+        if (s.pollOnly && performance.now() >= s.retryStreamAt) s.pollOnly = false;
         if (s.baseline && !s.pollOnly && !s.command) {
           s.busy = false;
           return this.watch(s);
