@@ -20,8 +20,9 @@ const gzipAsync = promisify(gzip);
 function fail(status, message) { throw Object.assign(new Error(message), { status }); }
 
 export class MatchService {
-  constructor(now = Date.now) {
+  constructor(now = Date.now, onPair) {
     this.now = now;
+    this.onPair = onPair;
     this.players = new Map();
     this.rooms = new Map();
     this.queue = new Set();
@@ -46,6 +47,7 @@ export class MatchService {
       Object.assign(p, { match, team, ready: false, seq: 0 });
     });
     this.matches.add(match);
+    this.onPair?.();
   }
 
   browse(p, data, now) {
@@ -83,6 +85,7 @@ export class MatchService {
 
   maintain() {
     const now = this.now();
+    let playing = false;
     for (const p of this.players.values()) {
       if (!p.match && now - p.seen >= grace) {
         this.removeWaiting(p);
@@ -100,9 +103,11 @@ export class MatchService {
         }
         continue;
       }
-      const missing = m.players.map(p => now - p.seen >= grace);
-      if (missing.some(Boolean)) {
-        this.end(m, missing.every(Boolean) ? 'draw' : missing[0] ? 1 : 0, 'disconnect');
+      playing = true;
+      const absent0 = now - m.players[0].seen >= grace;
+      const absent1 = now - m.players[1].seen >= grace;
+      if (absent0 || absent1) {
+        this.end(m, absent0 && absent1 ? 'draw' : absent0 ? 1 : 0, 'disconnect');
       } else if (m.start !== null) {
         const until = Math.floor((now - m.start) / (SIM_DT * 1000));
         // Picking consumes real time with the combat tick frozen. Count those
@@ -114,8 +119,10 @@ export class MatchService {
         this.collect(m);
       }
       // Publish once immediately after simulation, even on catch-up ticks.
-      for (const peer of m.players) peer.flushStream?.();
+      const batch = {};
+      for (const peer of m.players) peer.flushStream?.(batch);
     }
+    return playing;
   }
 
   request(data) {
@@ -200,13 +207,14 @@ export class MatchService {
       // Send moves on the existing streams as soon as they are validated.
       // Retransmitted commands never reach this block.
       const recipients = p.accepted ? m.players : [p];
-      for (const peer of recipients) peer.flushStream?.();
+      const batch = {};
+      for (const peer of recipients) peer.flushStream?.(batch);
     }
     if (data.ackOnly === true && command) return { status: 'ack', seq: p.seq, accepted: p.accepted };
     return this.update(p, data);
   }
 
-  update(p, data) {
+  update(p, data, batch) {
     const m = p.match;
     const cursor = Number.isSafeInteger(data.cursor) ? data.cursor : 0;
     const live = m.start !== null && this.now() >= m.start;
@@ -217,7 +225,7 @@ export class MatchService {
       const { wire, baseline } = encodeUpdate(m.world, p.team,
         { live, seq: p.seq, accepted: p.accepted, cursor: m.cursor, events,
           localElixir: p.localElixir, timedEffects: p.timedEffects }, serial,
-        previous?.serial === data.base ? previous : null);
+        previous?.serial === data.base ? previous : null, batch);
       p.baseline = baseline;
       return { status: 'match', wire };
     }
@@ -252,25 +260,35 @@ function watch(req, res, service, data) {
   let output = res;
   if (acceptsGzip(req)) {
     res.setHeader('Content-Encoding', 'gzip');
-    output = createGzip({ level: 1, flush: constants.Z_SYNC_FLUSH });
+    // Small, frequent patches need much less history than a file transfer.
+    output = createGzip({ level: 1, windowBits: 13, memLevel: 5, flush: constants.Z_SYNC_FLUSH });
     output.on('error', () => res.destroy());
     output.pipe(res);
   }
   res.flushHeaders();
-  let cursor, base, tick, seq, lastWrite;
+  let cursor, base, tick, seq, lastWrite, quiet, phase, live;
+  const world = match.world;
+  const isQuiet = () => !world.choosing && !world.projectiles.length && !world.pending.length &&
+    !world.zones.length && !world.rollers.length && world.entities.every(e => e.kind === 'tower');
   const send = wire => {
     cursor = match.cursor;
     base = wire[1];
     tick = match.world.tick;
     seq = p.seq;
-    lastWrite = Date.now();
+    lastWrite = service.now();
+    quiet = isQuiet();
+    phase = world.phase;
+    live = match.start !== null && service.now() >= match.start;
     output.write(JSON.stringify(wire) + '\n');
   };
-  const flush = () => {
+  const flush = batch => {
     if (output.writableNeedDrain || res.writableNeedDrain) return;
-    if (match.world.phase !== 'ended' && tick === match.world.tick && cursor === match.cursor &&
-        seq === p.seq && Date.now() - lastWrite < 250) return;
-    send(service.update(p, { cursor, base, v: 1 }).wire);
+    // Between pushes the client advances elixir locally. Send a clock
+    // correction at least five times per second, immediately on any action.
+    if (world.phase !== 'ended' && phase === world.phase && cursor === match.cursor && seq === p.seq &&
+        live === (match.start !== null && service.now() >= match.start) &&
+        service.now() - lastWrite < 200 && (tick === world.tick || (quiet && isQuiet()))) return;
+    send(service.update(p, { cursor, base, v: 1 }, batch).wire);
     if (match.world.phase === 'ended') close();
   };
   const renewal = setTimeout(() => close(), data.persistent ? 300_000 : 20_000);

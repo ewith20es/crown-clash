@@ -148,7 +148,9 @@ export class OnlineWorld extends World {
   apply(frame, alpha = 1, ack) {
     this.syncFlights(frame, ack);
     const gap = frame.time - this.time;
-    const resetMotion = this.motionTime === undefined || gap > .5 || frame.time - this.motionTime > .65;
+    // Sparse clock updates between pushes are intentional, not jitter.
+    const resetMotion = this.motionTime === undefined || gap > .5 || frame.time - this.motionTime > .65 ||
+      this.entities.every(e => e.kind === 'tower');
     if (resetMotion) {
       this.motionDelay = .065;
       this.motionTime = frame.time - this.motionDelay;

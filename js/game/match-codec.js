@@ -73,16 +73,17 @@ function balanceAt([value, startTick], tick, phase) {
   return Math.min(MATCH.AETHER_MAX, value + elixirGain((tick - startTick) * SIM_DT, phase));
 }
 
-// A zero baseline carries a complete replacement. Positive IDs carry a field
-// mask (zero for a spawn), negative IDs remove an entity.
-export function encodeUpdate(world, team, meta, serial, before) {
+// Public entity positions are identical for both players on a tick.
+// Only reuse the patch if both peers also share the same previous rows.
+function entityDelta(world, previous, batch) {
+  if (batch?.rows && batch.previous === previous) return batch;
   const tick = world.tick;
-  const rows = new Map();
+  const rows = batch?.rows ?? new Map();
   const changes = [];
   for (const e of world.entities) {
-    const row = encodeEntity(e, tick);
-    rows.set(e.id, row);
-    const old = before?.rows.get(e.id);
+    const row = rows.get(e.id) ?? encodeEntity(e, tick);
+    if (!batch?.rows) rows.set(e.id, row);
+    const old = previous?.get(e.id);
     if (!old) {
       // Omit the optional last field on ordinary spawns. Its delta uses mask bit 31.
       changes.push([e.id, 0, ...row.slice(1, e.championState ? undefined : -1)]);
@@ -97,8 +98,16 @@ export function encodeUpdate(world, team, meta, serial, before) {
     }
     if (mask) changes.push([e.id, mask, ...values]);
   }
-  if (before) for (const id of before.rows.keys()) if (!rows.has(id)) changes.push(-id);
+  if (previous) for (const id of previous.keys()) if (!rows.has(id)) changes.push(-id);
+  if (batch) Object.assign(batch, { previous, rows, changes });
+  return { rows, changes };
+}
 
+// A batch exists only for one synchronous broadcast. Never share a player's
+// private hand, ability state, elixir checkpoint or sequence number.
+export function encodeUpdate(world, team, meta, serial, before, batch) {
+  const tick = world.tick;
+  const { rows, changes } = entityDelta(world, before?.rows, batch);
   const p = world.players[team];
   // Clients that refill locally only need a balance checkpoint after a spend,
   // a bonus, a phase change, or a fresh connection.
@@ -109,13 +118,27 @@ export function encodeUpdate(world, team, meta, serial, before) {
       Math.abs(p.aether - balanceAt(last, tick, world.phase)) < 1e-8;
     balance = predictable ? last : [p.aether, tick];
   }
+  const reuseEffects = batch?.effects && batch.timed === meta.timedEffects;
+  const publicEffects = reuseEffects ? batch.effects :
+    Object.keys(effectFields).map(key => effects(world, key, meta.timedEffects));
   const parts = [team, meta.live, meta.seq, meta.accepted ?? false, meta.cursor,
     world.phase, world.winner, world.endReason, tick + Math.round(world.timeLeft / SIM_DT),
     p.deck, [p.hand, p.next, p.queue, p.lastCard, p.cycles, p.lastCardCost], balance, world.players.map(v => v.stars),
-    world.stats, world.abilities(team), ...Object.keys(effectFields).map(key => effects(world, key, meta.timedEffects)),
+    world.stats, world.abilities(team), ...publicEffects,
     world.mode, world.names ?? null, p.chaos ?? null];
   // Mutable world objects must never become the baseline by reference.
-  const signatures = parts.map(v => typeof v === 'object' && v !== null ? JSON.stringify(v) : v);
+  const signatures = parts.map((v, i) => {
+    // Stars, match stats and effects are shared. Abilities at index 14 are private.
+    if (batch?.signatures && (i === 12 || i === 13 || (reuseEffects && i >= 15 && i <= 18))) {
+      return batch.signatures[i];
+    }
+    return typeof v === 'object' && v !== null ? JSON.stringify(v) : v;
+  });
+  if (batch) {
+    batch.effects = publicEffects;
+    batch.timed = meta.timedEffects;
+    batch.signatures = signatures;
+  }
   let mask = 0;
   const values = [];
   for (let i = 0; i < parts.length; i++) {

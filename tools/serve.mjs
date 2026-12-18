@@ -34,14 +34,24 @@ const MIME = {
   '.md': 'text/markdown; charset=utf-8',
 };
 
-const matches = new MatchService();
+// Only run the simulation timer while games are paired. The slower cleanup
+// timer handles expired rooms and completed matches when the arena is idle.
+let ticker;
+const matches = new MatchService(Date.now, () => {
+  if (ticker) return;
+  ticker = setInterval(() => {
+    if (matches.maintain()) return;
+    clearInterval(ticker);
+    ticker = null;
+  }, 1000 / 30);
+  ticker.unref();
+});
+setInterval(() => { if (!ticker) matches.maintain(); }, 1000).unref();
 const redisUrl = process.env.UPSTASH_REDIS_REST_URL, redisToken = process.env.UPSTASH_REDIS_REST_TOKEN;
 if (!!redisUrl !== !!redisToken) throw Error('Configure both Upstash learning storage variables');
 const policyStore = redisUrl ? new RedisPolicy(redisUrl,redisToken)
   : new FilePolicy(path.join(process.env.LEARNING_DATA_DIR || path.join(root,'.learning'),MODEL_VERSION+'.json'));
 const serveLearning = learningApi(policyStore,process.env.PAGES_ORIGIN);
-const ticker = setInterval(() => matches.maintain(), 1000 / 30);
-ticker.unref();
 const server = http.createServer(async (req, res) => {
   try {
     let pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);

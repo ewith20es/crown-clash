@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { Readable, Writable } from 'node:stream';
 import { MatchService, serveMatch } from '../tools/multiplayer.mjs';
 import { OnlineWorld, snapshot } from '../js/game/online-world.js';
 import { World } from '../js/sim/world.js';
@@ -748,8 +749,69 @@ test('each simulation update publishes immediately and heartbeats preserve delta
   assert.equal(result.winner, 0);
 });
 
+test('a quiet stream skips empty ticks but wakes both players on the first drop', async t => {
+  const {service, ask, advance} = arena();
+  ask(1, 'find'); ask(2, 'find');
+  const streams = [[], []];
+  for (const player of [1, 2]) {
+    const token = player.toString(16).padStart(32,'0');
+    const req = Readable.from([JSON.stringify({ op:'watch', v:1, token })]);
+    req.headers = { 'content-type':'application/json' };
+    req.method = 'POST';
+    const res = new Writable({ write(chunk, _, done) {
+      streams[player-1].push(JSON.parse(chunk.toString()));
+      done();
+    } });
+    res.setHeader = res.flushHeaders = () => {};
+    await serveMatch(req,res,service);
+    t.after(() => service.players.get(token)?.closeStream?.());
+  }
+  advance(901);
+  const counts = streams.map(s => s.length);
+  for (let i=0; i<30; i++) advance(34);
+  for (const [i,stream] of streams.entries()) assert.equal(stream.length - counts[i],5);
+  const world = [...service.matches][0].world;
+  const hand = world.players[0].hand;
+  const index = hand.findIndex((id,i) => CARD_BY_ID[id].type === 'troop' && world.canPlay(0,i,4,5).ok);
+  const before = streams[0].length;
+  assert.ok(ask(1,'sync',{ackOnly:true, command:{type:'card',seq:1,card:hand[index],index,x:4,z:5}}).accepted);
+  for (let i=0; i<5; i++) advance(34);
+  for (const [i,stream] of streams.entries()) {
+    assert.equal(stream.length,before+6);
+    let decoded;
+    for (const wire of stream) decoded = decodeUpdate(wire, decoded?.baseline);
+    assert.equal(decoded.packet.team,i);
+    assert.equal(decoded.packet.frame.players[1-i].hand,undefined);
+    assert.equal(decoded.packet.frame.stats[0].cardsPlayed,1);
+  }
+});
+
+test('shared patches handle a missed frame and different effect timer capabilities', () => {
+  const w = new World();
+  w.players[0].hand[0] = 'comet';
+  const prior = [];
+  for (let step=0; step<5; step++) {
+    if (step === 1) {
+      w.addEntity('mite',0,4,5);
+      assert.ok(w.playCard(0,0,4,-5));
+    }
+    w.step();
+    const batch = {};
+    for (const team of [0,1]) {
+      if (team === 1 && step === 1) continue;
+      const meta = {live:true,seq:team,cursor:step,events:[],timedEffects:!!team};
+      const own = encodeUpdate(w,team,meta,step+1,prior[team]);
+      const shared = encodeUpdate(w,team,meta,step+1,prior[team],batch);
+      assert.deepEqual(shared.wire,own.wire);
+      prior[team] = shared.baseline;
+    }
+    if (step !== 1) assert.equal(prior[0].rows,prior[1].rows);
+  }
+});
+
 test('steady 30 Hz updates keep visual delay below two simulation ticks', () => {
   const server = new World(), view = new OnlineWorld();
+  server.addEntity('mite',0,4,5);
   for (let tick = 0; tick <= 120; tick++) {
     server.time = tick * SIM_DT;
     view.apply(snapshot(server,0));
